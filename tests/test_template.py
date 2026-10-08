@@ -1,0 +1,104 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from rivian_trmnl.preview import PAYLOAD_FIXTURES, render_markup, render_page, write_previews
+
+NAMES = ["charging", "plugged_in", "parked_stale", "driving", "auth_error", "waiting", "minimal"]
+
+
+def fixture(name: str) -> dict:
+    return json.loads((PAYLOAD_FIXTURES / f"{name}.json").read_text())
+
+
+def text_of(markup: str) -> str:
+    """Collapse whitespace so assertions don't depend on template indentation."""
+    return " ".join(markup.split())
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_every_fixture_renders_cleanly(name):
+    out = render_markup(fixture(name))
+
+    assert "None" not in out
+    assert "{{" not in out and "{%" not in out
+    assert "Liquid error" not in out
+
+
+def test_charging():
+    out = text_of(render_markup(fixture("charging")))
+
+    assert "CHARGING" in out
+    assert "Blue Ridge" in out and "R1T · QUAD-MOTOR · 2025" in out
+    assert "+11.5 kW · Full by 6:40 AM" in out  # OG one-liner
+    assert "At 100%" in out and "313" in out  # X grid
+    assert "width: calc((100% - 6px) * 62 / 100)" in out
+    assert "left: calc(3px + (100% - 6px) * 80 / 100)" in out
+    assert "Limit 80% · 250 mi" in out
+    assert "18,204 mi" in out and "Locked" in out and "Updated 7:42 AM" in out
+    assert "Stale" not in out
+
+
+def test_plugged_in_golden():
+    out = text_of(render_markup(fixture("plugged_in")))
+
+    assert "PLUGGED IN" in out
+    assert "Home" in out and "Asheville, NC" in out and "Parked 3 h" in out
+    assert "Yesterday 12 mi" in out
+    assert "97°" in out and "Climate off" in out
+    assert "Tires OK" in out
+    assert "382 mi" in out
+
+
+def test_parked_stale_unlocked_low_tire():
+    out = text_of(render_markup(fixture("parked_stale")))
+
+    assert "PARKED" in out
+    assert "Stale" in out
+    assert "Unlocked: Liftgate" in out
+    assert "Tire low: RL" in out
+    assert "Climate active" in out
+    assert "0 <span" in out  # today_mi 0 is shown, not replaced by a dash
+
+
+def test_driving_has_no_parked_line():
+    out = text_of(render_markup(fixture("driving")))
+
+    assert "DRIVING" in out
+    assert "Parked" not in out
+
+
+def test_auth_error_replaces_the_badge_with_a_banner():
+    out = text_of(render_markup(fixture("auth_error")))
+
+    assert "Rivian login needed" in out
+    assert 'class="rv-badge' not in out
+
+
+def test_waiting():
+    assert "Waiting for first update" in render_markup(fixture("waiting"))
+
+
+def test_minimal_payload_shows_dashes_and_default_name():
+    out = text_of(render_markup(fixture("minimal")))
+
+    assert "Rivian" in out
+    assert "—" in out
+    assert 'class="rv-bar"' not in out  # no battery bar without a charge level
+
+
+@pytest.mark.parametrize(("device", "classes"), [("og", "screen--og"), ("x", "screen--v2")])
+def test_page_wraps_markup_in_trmnl_screen_classes(device, classes):
+    page = render_page(fixture("charging"), device)
+
+    assert f'class="screen {classes}' in page
+    assert "https://trmnl.com/css/latest/plugins.css" in page
+    assert "CHARGING" in page
+
+
+def test_write_previews_creates_one_file_per_device(tmp_path):
+    paths = write_previews(fixture("charging"), "charging", tmp_path)
+
+    assert [p.name for p in paths] == ["charging-og.html", "charging-x.html"]
+    assert all(Path(p).read_text().startswith("<!doctype html>") for p in paths)
