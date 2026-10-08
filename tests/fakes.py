@@ -1,10 +1,13 @@
-"""Test doubles for the Rivian client (extended in the poll-cycle task)."""
+"""Test doubles for the Rivian client, the Rivian source, and HTTP."""
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from typing import Any
 
 from rivian.exceptions import RivianApiException
+
+from rivian_trmnl.snapshot import RawVehicleData
 
 SECRET_HEADERS = {"U-Sess": "secret-session-token", "A-Sess": "secret-app-token"}
 
@@ -93,3 +96,48 @@ class FakeRivianClient:
 
 def parallax_message(topic: str, payload: Any) -> dict[str, Any]:
     return {"payload": {"data": {"parallaxMessages": {"rvm": topic, "payload": payload, "timestamp": 0}}}}
+
+
+class FakeSource:
+    """Stands in for RivianSource in app tests."""
+
+    def __init__(self, raw_by_vin: dict[str, RawVehicleData]):
+        self.raw_by_vin = raw_by_vin
+        self.vehicles_error: Exception | None = None
+        self.fetch_errors: dict[str, Exception] = {}
+
+    async def vehicles(self) -> list[dict[str, Any]]:
+        if self.vehicles_error:
+            raise self.vehicles_error
+        return [raw.vehicle for raw in self.raw_by_vin.values()]
+
+    async def fetch(self, vehicle: dict[str, Any]) -> RawVehicleData:
+        if vehicle["vin"] in self.fetch_errors:
+            raise self.fetch_errors[vehicle["vin"]]
+        return self.raw_by_vin[vehicle["vin"]]
+
+    def opener(self):
+        @asynccontextmanager
+        async def open_source(tokens: dict[str, str]):
+            yield self
+
+        return open_source
+
+
+class FakeHttp:
+    """Records TRMNL posts and serves canned Mapbox responses."""
+
+    def __init__(self, statuses: list[int] | None = None, geocode: dict | None = None):
+        self.statuses = list(statuses or [])
+        self.posts: list[tuple[str, bytes]] = []
+        self.geocode = geocode or {"features": []}
+        self.fetched: list[str] = []
+
+    async def post(self, url: str, body: bytes) -> int:
+        self.posts.append((url, body))
+        return self.statuses.pop(0) if self.statuses else 200
+
+    async def fetch_json(self, url: str) -> dict:
+        self.fetched.append(url)
+        return self.geocode
+
