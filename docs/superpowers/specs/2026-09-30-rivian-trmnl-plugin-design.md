@@ -1,6 +1,6 @@
 # Rivian TRMNL Plugin — Design Spec
 
-**Date:** 2026-09-30 (revised 2026-10-07 after API spike)
+**Date:** 2026-09-30 (revised 2026-10-07 after API spike; amended 2026-10-07 during implementation planning)
 **Author:** stolfi
 
 ---
@@ -26,7 +26,7 @@ A spike against a real 2027 R2 and the TRMNL docs invalidated parts of the first
 
 ## Goals
 
-- Show live Rivian status on TRMNL OG (800×480, 1–2 bit) and TRMNL X (1872×1404, 4 bit) from one template.
+- Show live Rivian status on TRMNL OG (800×480, 1–2 bit) and TRMNL X (renders markup at 1040×780 CSS px; 1872×1404 physical; 4 bit) from one template.
 - Model-matched vehicle photo for R1T, R1S, R2, R3.
 - Distinct display states: Charging, Plugged in, Driving, Parked.
 - No inbound network access: every connection is outbound HTTPS.
@@ -128,7 +128,7 @@ All values below were observed on the spike R2 unless marked **unverified**.
 
 ### Charging verification
 
-The spike ran while the car was plugged in but not charging (at its 70% limit), so live charging values were empty. **The first implementation task captures Parallax and `vehicleState` output during an active charge** and finalizes the mapping for `charge_power_kw`, `energy_added_kwh`, `time_to_full_min`, and the `displayStatus`/`plugConnectionStatus` codes. Until then these fields are optional and the charging row hides any value that is missing.
+The spike ran while the car was plugged in but not charging (at its 70% limit), so live charging values were empty. **The final implementation task (it depends on the car actually charging) captures Parallax and `vehicleState` output during an active charge** and finalizes the mapping for `charge_power_kw`, `energy_added_kwh`, `time_to_full_min`, and the `displayStatus`/`plugConnectionStatus` codes. Until then these fields are optional and the charging row hides any value that is missing.
 
 ### Miles today
 
@@ -148,8 +148,9 @@ The spike ran while the car was plugged in but not charging (at its 70% limit), 
 
 ### Staleness
 
-- `stale` is true when `now − data_time > stale_threshold_minutes` (default 120). This catches both a failed poll (cached data re-pushed) and a car that has been offline.
-- `offline` is true when `cloudConnection.isOnline` is false. It is shown only together with `stale`, as a `Stale · offline` pill. A sleeping car with recent data is normal and shows nothing.
+- `stale` is true when the last **successful Rivian fetch** is older than `stale_threshold_minutes` (default 120); the cached payload keeps being re-pushed while Rivian is unreachable.
+- The car's own data timestamps are **not** used: a sleeping car reports hours-old timestamps (observed in the spike) while its data is still current, and must not show Stale.
+- There is no separate offline indicator.
 
 ---
 
@@ -161,10 +162,12 @@ Evaluated in order; first match wins.
 
 | State | Condition | Badge |
 |---|---|---|
-| Driving | `gear` in drive/reverse, or (`power_state` indicates drive **[unverified value]** ) | `▶ DRIVING` |
-| Charging | `charger_state == "charging_active"` **[unverified value]** or `charge_power_kw > 0` | `⚡ CHARGING` |
-| Plugged in | `plugged_in` true, not charging (e.g. complete or at limit; spike value `charging_ready`) | `🔌 PLUGGED IN` |
-| Parked | otherwise | `📍 PARKED` |
+| Driving | `gear` in drive/reverse, or (`power_state` indicates drive **[unverified value]** ) | `DRIVING` |
+| Charging | `charger_state == "charging_active"` **[unverified value]** or `charge_power_kw > 0` | `CHARGING` |
+| Plugged in | `plugged_in` true, not charging (e.g. complete or at limit; spike value `charging_ready`) | `PLUGGED IN` |
+| Parked | otherwise | `PARKED` |
+
+Badges are plain text: emoji may not render on the device.
 
 The exact Driving and Charging values are finalized in the charging-verification task. A drive capture can be recorded the same way.
 
@@ -255,7 +258,7 @@ Only the **Full** layout is supported. Half and quadrant layouts are out of scop
     "state": "charging",
     "soc": 62,
     "range_mi": 194,
-    "limit": 80,
+    "charge_limit": 80,
     "range_at_limit_mi": 250,
     "range_at_100_mi": 313,
     "charging": {"kw": 11.5, "added_mi": 38, "full_by": "6:40 AM"},
@@ -268,7 +271,7 @@ Only the **Full** layout is supported. Half and quadrant layouts are out of scop
     "cabin_f": 68,
     "precond": "off",
     "tires": {"psi": [35, 36, 36, 37], "status": "OK", "low": []},
-    "odometer_mi": 18204,
+    "odometer": "18,204",
     "locked": true,
     "unlocked": [],
     "updated": "7:42 AM",
@@ -279,6 +282,9 @@ Only the **Full** layout is supported. Half and quadrant layouts are out of scop
 ```
 
 - Keys with no value are omitted, not sent as `null`. `charging` is sent only in the Charging state.
+- `charge_limit`, not `limit`: `limit` is a reserved word in Liquid expressions.
+- `odometer` is pre-formatted with thousands separators; Liquid has no portable filter for it.
+- `charging.added_mi` is estimated: energy added (kWh) × current mi/kWh, where mi/kWh = range ÷ (SoC × pack kWh). Rivian reports energy, not miles.
 - `v` is a payload schema version, so template and poller changes can be coordinated.
 - **Size budget:** under 2 KB (well below the 5 KB limit). A unit test enforces this against a worst-case fixture.
 - **Rate budget:** 2 pushes/hour per plugin at the default interval, against TRMNL's limit of 12/hour. Whether that limit is per plugin or per account is unverified. If it is per account, the interval supports up to 6 vehicles.
@@ -286,7 +292,8 @@ Only the **Full** layout is supported. Half and quadrant layouts are out of scop
 ### Push failure
 
 - 429 → skip until the next cycle.
-- Other non-2xx or network error → retry once after 60 s, then skip until the next cycle.
+- Other 4xx → don't retry (a rejected payload won't succeed on retry); log it.
+- 5xx or network error → retry once after 60 s, then skip until the next cycle.
 - Log the status code but never the webhook URL in full (it acts as a credential).
 
 ---
