@@ -1,0 +1,104 @@
+"""Display state, miles-today rollover, derived ranges, and display formatting."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, tzinfo
+from typing import Any
+
+from .snapshot import VehicleSnapshot
+
+DRIVING = "driving"
+CHARGING = "charging"
+PLUGGED_IN = "plugged_in"
+PARKED = "parked"
+
+# Provisional values, confirmed from real captures in the live-verification task.
+DRIVING_GEARS = {"drive", "reverse", "d", "r"}
+DRIVING_POWER_STATES = {"drive", "go"}
+CHARGING_CHARGER_STATES = {"charging_active"}
+PLUGGED_CHARGER_STATES = {
+    "charging_active",
+    "charging_complete",
+    "charging_connecting",
+    "charging_ready",
+    "charging_user_stopped",
+}
+
+
+def display_state(snap: VehicleSnapshot) -> str:
+    if (snap.gear or "").lower() in DRIVING_GEARS or (snap.power_state or "").lower() in DRIVING_POWER_STATES:
+        return DRIVING
+    if snap.charger_state in CHARGING_CHARGER_STATES or (snap.charge_power_kw or 0) > 0:
+        return CHARGING
+    if snap.plugged_in is True or (snap.plugged_in is None and snap.charger_state in PLUGGED_CHARGER_STATES):
+        return PLUGGED_IN
+    return PARKED
+
+
+@dataclass(frozen=True)
+class Mileage:
+    """Odometer reading at the start of `day` (local), plus yesterday's total if known."""
+
+    day: date
+    baseline_mi: float
+    yesterday_mi: float | None = None
+
+    def today_mi(self, odometer_mi: float) -> float:
+        return max(0.0, odometer_mi - self.baseline_mi)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"day": self.day.isoformat(), "baseline_mi": self.baseline_mi, "yesterday_mi": self.yesterday_mi}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Mileage:
+        return cls(date.fromisoformat(data["day"]), data["baseline_mi"], data.get("yesterday_mi"))
+
+
+def roll_mileage(prev: Mileage | None, odometer_mi: float, today: date) -> Mileage:
+    """Advance the miles-today baseline. The first reading of a new local day becomes its baseline."""
+    if prev is None or prev.day > today:
+        return Mileage(today, odometer_mi)
+    if prev.day == today:
+        if odometer_mi < prev.baseline_mi:  # odometer cannot go backwards; rebase on bad data
+            return Mileage(today, odometer_mi, prev.yesterday_mi)
+        return prev
+    if prev.day == today - timedelta(days=1):
+        return Mileage(today, odometer_mi, max(0.0, odometer_mi - prev.baseline_mi))
+    return Mileage(today, odometer_mi)  # gap of 2+ days: yesterday's total is unknown
+
+
+def local_date(moment: datetime, tz: tzinfo) -> date:
+    return moment.astimezone(tz).date()
+
+
+def range_at(range_mi: int | None, soc_pct: int | None, target_pct: int | None) -> int | None:
+    """Estimated range at another state of charge, scaled linearly from the current estimate."""
+    if range_mi is None or not soc_pct or soc_pct <= 0 or target_pct is None:
+        return None
+    return round(range_mi / soc_pct * target_pct)
+
+
+def miles_per_kwh(snap: VehicleSnapshot) -> float | None:
+    if snap.range_mi is None or not snap.soc_pct or not snap.pack_kwh:
+        return None
+    return snap.range_mi / (snap.soc_pct / 100 * snap.pack_kwh)
+
+
+def format_clock(moment: datetime, tz: tzinfo) -> str:
+    local = moment.astimezone(tz)
+    return f"{local.hour % 12 or 12}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'}"
+
+
+def format_duration(elapsed: timedelta) -> str:
+    minutes = max(0, int(elapsed.total_seconds() // 60))
+    if minutes < 60:
+        return f"{minutes} min"
+    hours = minutes // 60
+    if hours < 48:
+        return f"{hours} h"
+    return f"{hours // 24} d"
+
+
+def format_miles(miles: float) -> str:
+    return f"{round(miles):,}"
