@@ -1,0 +1,21 @@
+# Copy to config.yaml and fill in. config.yaml is gitignored.
+
+# IANA time zone for "Updated" times, "Full by", and the miles-today rollover.
+timezone: America/New_York
+
+poll_interval_minutes: 30
+stale_threshold_minutes: 120
+
+# Mapbox public token with Geocoding + Static Images scopes (or set MAPBOX_TOKEN).
+# Leave empty to show Rivian's saved-place name only, with no city line and no map.
+mapbox_token:
+
+# Public https URL of the folder holding r1t.png, r1s.png, r2.png, r3.png.
+# TRMNL's servers fetch the images from here.
+image_base_url: https://raw.githubusercontent.com/<user>/<repo>/main/images
+
+# One entry per TRMNL private plugin (webhook strategy). Run `login` to list your VINs.
+vehicles:
+  - vin: <VIN>
+    webhook_url: https://usetrmnl.com/api/custom_plugins/<plugin-uuid>
+    trim:            # optional subtitle text, e.g. QUAD-MOTOR

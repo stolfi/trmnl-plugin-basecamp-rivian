@@ -2,3 +2,9 @@ spike/
 .superpowers/
 .DS_Store
 smartcar.yaml
+config.yaml
+data/
+preview/
+.venv/
+__pycache__/
+.pytest_cache/

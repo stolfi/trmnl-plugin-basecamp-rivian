@@ -1,0 +1,5 @@
+rivian-python-client==2.1.0
+aiohttp==3.14.3
+python-liquid==2.3.4
+PyYAML==6.0.3
+tzdata==2026.5
