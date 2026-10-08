@@ -1,0 +1,121 @@
+"""Build the TRMNL merge_variables payload: a small, display-ready view of one vehicle."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from .config import VehicleConfig
+from .derive import (
+    CHARGING,
+    DRIVING,
+    Mileage,
+    display_state,
+    format_clock,
+    format_duration,
+    format_miles,
+    miles_per_kwh,
+    range_at,
+)
+from .location import Geo, Parked
+from .snapshot import VehicleSnapshot
+
+SCHEMA_VERSION = 1
+MAX_PAYLOAD_BYTES = 2048  # self-imposed; TRMNL's limit is 5 KB
+IMAGES = {"R1T": "r1t.png", "R1S": "r1s.png", "R2": "r2.png", "R3": "r3.png"}
+TIRE_ORDER = ("fl", "fr", "rl", "rr")
+
+
+@dataclass(frozen=True)
+class Context:
+    """Everything besides the snapshot that the payload depends on."""
+
+    vehicle: VehicleConfig
+    image_base_url: str
+    tz: ZoneInfo
+    now: datetime
+    fetched_at: datetime | None
+    stale_after: timedelta
+    mileage: Mileage | None = None
+    parked: Parked | None = None
+    geo: Geo | None = None
+    map_url: str | None = None
+    auth_error: bool = False
+
+
+def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
+    payload: dict[str, Any] = {"v": SCHEMA_VERSION, "auth_error": ctx.auth_error or None}
+    if snap is None:
+        payload["waiting"] = True
+        return _drop_empty(payload)
+
+    state = display_state(snap)
+    image = IMAGES.get((snap.model or "").upper())
+    payload.update(
+        state=state,
+        name=snap.name,
+        subtitle=" · ".join(str(part) for part in (snap.model, ctx.vehicle.trim, snap.year) if part),
+        image_url=f"{ctx.image_base_url}/{image}" if image else None,
+        soc=snap.soc_pct,
+        range_mi=snap.range_mi,
+        charge_limit=snap.charge_limit_pct,
+        range_at_limit_mi=range_at(snap.range_mi, snap.soc_pct, snap.charge_limit_pct),
+        range_at_100_mi=range_at(snap.range_mi, snap.soc_pct, 100),
+    )
+
+    if state == CHARGING:
+        efficiency = miles_per_kwh(snap)
+        payload["charging"] = {
+            "kw": round(snap.charge_power_kw, 1) if snap.charge_power_kw else None,
+            "added_mi": round(snap.energy_added_kwh * efficiency) if snap.energy_added_kwh and efficiency else None,
+            "full_by": (
+                format_clock(ctx.now + timedelta(minutes=snap.time_to_full_min), ctx.tz)
+                if snap.time_to_full_min
+                else None
+            ),
+        }
+
+    if ctx.mileage and snap.odometer_mi is not None:
+        payload["today_mi"] = round(ctx.mileage.today_mi(snap.odometer_mi))
+        if ctx.mileage.yesterday_mi is not None:
+            payload["yesterday_mi"] = round(ctx.mileage.yesterday_mi)
+
+    payload["place"] = snap.place_name or (ctx.geo.place if ctx.geo else None)
+    payload["city"] = ctx.geo.city if ctx.geo else None
+    if ctx.parked and state != DRIVING:
+        payload["parked"] = format_duration(ctx.now - ctx.parked.since)
+    payload["map_url"] = ctx.map_url
+
+    payload["cabin_f"] = snap.cabin_f
+    payload["precond"] = snap.preconditioning
+    if snap.tire_psi or snap.tire_status:
+        low = [k.upper() for k in TIRE_ORDER if snap.tire_status.get(k) not in (None, "OK")]
+        payload["tires"] = {
+            "psi": [str(snap.tire_psi[k]) if k in snap.tire_psi else "—" for k in TIRE_ORDER],
+            "low": low,
+            "ok": not low,
+        }
+
+    payload["odometer"] = format_miles(snap.odometer_mi) if snap.odometer_mi is not None else None
+    payload["locked"] = snap.locked
+    payload["unlocked"] = ", ".join(snap.unlocked)
+    if ctx.fetched_at:
+        payload["updated"] = format_clock(ctx.fetched_at, ctx.tz)
+        payload["stale"] = (ctx.now - ctx.fetched_at > ctx.stale_after) or None
+    return _drop_empty(payload)
+
+
+def encode(merge_variables: dict[str, Any]) -> bytes:
+    """The exact request body sent to TRMNL."""
+    return json.dumps({"merge_variables": merge_variables}, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def _drop_empty(value: Any) -> Any:
+    """Remove None, empty strings and empty containers, recursively. Keeps False and 0."""
+    if isinstance(value, dict):
+        cleaned = {k: _drop_empty(v) for k, v in value.items()}
+        return {k: v for k, v in cleaned.items() if v is not None and v != "" and v != [] and v != {}}
+    return value

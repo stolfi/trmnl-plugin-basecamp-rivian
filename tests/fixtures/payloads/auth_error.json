@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "auth_error": true,
+  "state": "parked",
+  "name": "Electric Mayhem",
+  "subtitle": "R2 · 2027",
+  "image_url": "https://example.com/images/r2.png",
+  "soc": 70,
+  "range_mi": 217,
+  "charge_limit": 70,
+  "odometer": "382",
+  "locked": true,
+  "updated": "7:05 PM",
+  "stale": true
+}

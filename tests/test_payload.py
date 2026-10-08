@@ -1,0 +1,155 @@
+import json
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from rivian_trmnl.config import VehicleConfig
+from rivian_trmnl.derive import Mileage
+from rivian_trmnl.location import Geo, Parked
+from rivian_trmnl.payload import MAX_PAYLOAD_BYTES, Context, build_payload, encode
+from rivian_trmnl.snapshot import LOCK_NAMES, RawVehicleData, VehicleSnapshot, build_snapshot
+
+FIXTURES = Path(__file__).parent / "fixtures"
+NOW = datetime(2026, 9, 30, 23, 5, tzinfo=UTC)
+
+
+def snapshot_from_fixture() -> VehicleSnapshot:
+    raw = json.loads((FIXTURES / "raw" / "r2_plugged_in.json").read_text())
+    return build_snapshot(RawVehicleData.from_dict(raw))
+
+
+def context(**overrides) -> Context:
+    base = Context(
+        vehicle=VehicleConfig("TESTVIN0000000001", "https://usetrmnl.com/api/custom_plugins/abc"),
+        image_base_url="https://example.com/images",
+        tz=ZoneInfo("America/New_York"),
+        now=NOW,
+        fetched_at=NOW,
+        stale_after=timedelta(minutes=120),
+        mileage=Mileage(date(2026, 9, 30), 370.0, 12.4),
+        parked=Parked(35.5951, -82.5515, datetime(2026, 9, 30, 19, 30, tzinfo=UTC)),
+        geo=Geo(35.5951, -82.5515, "12 Example Street", "Asheville, NC"),
+        map_url="https://example.com/map.png",
+    )
+    return replace(base, **overrides)
+
+
+def test_r2_plugged_in_matches_the_golden_payload():
+    expected = json.loads((FIXTURES / "payloads" / "plugged_in.json").read_text())
+
+    assert build_payload(snapshot_from_fixture(), context()) == expected
+
+
+def test_no_snapshot_yet_is_a_waiting_payload():
+    assert build_payload(None, context()) == {"v": 1, "waiting": True}
+
+
+def test_auth_error_is_flagged_with_or_without_data():
+    assert build_payload(None, context(auth_error=True)) == {"v": 1, "auth_error": True, "waiting": True}
+    assert build_payload(snapshot_from_fixture(), context(auth_error=True))["auth_error"] is True
+
+
+def test_stale_only_after_the_threshold():
+    snap = snapshot_from_fixture()
+
+    assert "stale" not in build_payload(snap, context(fetched_at=NOW - timedelta(minutes=120)))
+    assert build_payload(snap, context(fetched_at=NOW - timedelta(minutes=121)))["stale"] is True
+
+
+def test_charging_block_only_while_charging():
+    snap = replace(snapshot_from_fixture(), charge_power_kw=11.46, energy_added_kwh=12.0, time_to_full_min=95)
+
+    payload = build_payload(snap, context())
+
+    assert payload["state"] == "charging"
+    # 12 kWh x (217 mi / (70% of 91.36 kWh)) = 40.7 mi; full by 23:05Z + 95 min = 8:40 PM EDT
+    assert payload["charging"] == {"kw": 11.5, "added_mi": 41, "full_by": "8:40 PM"}
+    assert "charging" not in build_payload(snapshot_from_fixture(), context())
+
+
+def test_driving_hides_parked_duration():
+    snap = replace(snapshot_from_fixture(), gear="drive")
+
+    payload = build_payload(snap, context())
+
+    assert payload["state"] == "driving"
+    assert "parked" not in payload
+
+
+def test_unlocked_and_low_tire_are_reported():
+    snap = replace(
+        snapshot_from_fixture(),
+        locked=False,
+        unlocked=["Liftgate"],
+        tire_status={"fl": "OK", "fr": "OK", "rl": "Warning", "rr": "OK"},
+    )
+
+    payload = build_payload(snap, context())
+
+    assert payload["locked"] is False
+    assert payload["unlocked"] == "Liftgate"
+    assert payload["tires"] == {"psi": ["35", "36", "36", "37"], "low": ["RL"], "ok": False}
+
+
+def test_trim_goes_between_model_and_year_and_unknown_model_has_no_image():
+    snap = replace(snapshot_from_fixture(), model="R9")
+
+    payload = build_payload(snap, context(vehicle=VehicleConfig("V", "https://x", trim="QUAD-MOTOR")))
+
+    assert payload["subtitle"] == "R9 · QUAD-MOTOR · 2027"
+    assert "image_url" not in payload
+
+
+def test_mapbox_place_is_used_when_rivian_has_no_saved_place():
+    snap = replace(snapshot_from_fixture(), place_name=None)
+
+    assert build_payload(snap, context())["place"] == "12 Example Street"
+
+
+def test_all_unknown_snapshot_sends_only_what_is_known():
+    payload = build_payload(VehicleSnapshot(vin="V"), context(mileage=None, parked=None, geo=None, map_url=None))
+
+    assert payload == {"v": 1, "state": "parked", "updated": "7:05 PM"}
+
+
+def test_worst_case_payload_fits_the_size_budget():
+    snap = replace(
+        snapshot_from_fixture(),
+        name="A Very Long Vehicle Name That Someone Typed",
+        charge_power_kw=250.0,
+        energy_added_kwh=99.9,
+        time_to_full_min=600,
+        locked=False,
+        unlocked=list(LOCK_NAMES.values()),
+        tire_status={"fl": "Warning", "fr": "Warning", "rl": "Warning", "rr": "Warning"},
+        odometer_mi=999_999.0,
+    )
+    ctx = context(
+        vehicle=VehicleConfig("V", "https://x", trim="QUAD-MOTOR PERFORMANCE"),
+        image_base_url="https://raw.githubusercontent.com/some-long-user-name/some-long-repository-name/main/images",
+        geo=Geo(35.5951, -82.5515, "12345 Extremely Long Street Name Boulevard Northwest", "Winston-Salem, NC"),
+        map_url="https://api.mapbox.com/styles/v1/mapbox/light-v11/static/pin-s+000000(-82.55150,35.59510)/"
+        "-82.55150,35.59510,14,0/512x256@2x?access_token=pk." + "x" * 120 + "&attribution=false&logo=false",
+        auth_error=True,
+        fetched_at=NOW - timedelta(days=3),
+    )
+
+    body = encode(build_payload(snap, ctx))
+
+    assert len(body) <= MAX_PAYLOAD_BYTES, len(body)
+
+
+def test_encode_wraps_in_merge_variables():
+    assert json.loads(encode({"v": 1, "name": "Café"})) == {"merge_variables": {"v": 1, "name": "Café"}}
+
+
+@pytest.mark.parametrize("name", ["charging", "plugged_in", "parked_stale", "driving", "auth_error", "waiting", "minimal"])
+def test_payload_fixtures_are_valid_and_small(name):
+    payload = json.loads((FIXTURES / "payloads" / f"{name}.json").read_text())
+
+    assert payload["v"] == 1
+    assert len(encode(payload)) <= MAX_PAYLOAD_BYTES
+    assert None not in payload.values()

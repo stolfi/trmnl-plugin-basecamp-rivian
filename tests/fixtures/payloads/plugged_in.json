@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "state": "plugged_in",
+  "name": "Test R2",
+  "subtitle": "R2 · 2027",
+  "image_url": "https://example.com/images/r2.png",
+  "soc": 70,
+  "range_mi": 217,
+  "charge_limit": 70,
+  "range_at_limit_mi": 217,
+  "range_at_100_mi": 310,
+  "today_mi": 12,
+  "yesterday_mi": 12,
+  "place": "Home",
+  "city": "Asheville, NC",
+  "parked": "3 h",
+  "map_url": "https://example.com/map.png",
+  "cabin_f": 97,
+  "precond": "off",
+  "tires": {
+    "psi": [
+      "35",
+      "36",
+      "36",
+      "37"
+    ],
+    "ok": true
+  },
+  "odometer": "382",
+  "locked": true,
+  "updated": "7:05 PM"
+}

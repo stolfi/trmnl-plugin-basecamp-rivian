@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "state": "driving",
+  "name": "Electric Mayhem",
+  "subtitle": "R2 · 2027",
+  "image_url": "https://example.com/images/r2.png",
+  "soc": 55,
+  "range_mi": 171,
+  "charge_limit": 80,
+  "range_at_limit_mi": 249,
+  "range_at_100_mi": 311,
+  "today_mi": 14,
+  "place": "Patton Avenue",
+  "city": "Asheville, NC",
+  "cabin_f": 70,
+  "precond": "off",
+  "tires": {"psi": ["36", "36", "37", "37"], "ok": true},
+  "odometer": "396",
+  "locked": true,
+  "updated": "8:15 AM"
+}
