@@ -1,0 +1,11 @@
+services:
+  rivian-trmnl:
+    build: .
+    restart: unless-stopped
+    command: run
+    environment:
+      - MAPBOX_TOKEN=${MAPBOX_TOKEN:-}
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./data:/app/data
+      - ./preview:/app/preview

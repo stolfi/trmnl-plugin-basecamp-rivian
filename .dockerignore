@@ -1,0 +1,13 @@
+.git
+.venv
+spike
+data
+preview
+mockups
+images
+docs
+.superpowers
+config.yaml
+smartcar.yaml
+**/__pycache__
+.pytest_cache
