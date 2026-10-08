@@ -1,0 +1,71 @@
+"""Push merge_variables to a TRMNL private-plugin webhook."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from enum import Enum
+from typing import Any
+
+import aiohttp
+
+from .payload import encode
+
+log = logging.getLogger(__name__)
+
+Post = Callable[[str, bytes], Awaitable[int]]  # (url, body) -> HTTP status
+
+
+class PushResult(Enum):
+    OK = "ok"
+    RATE_LIMITED = "rate_limited"
+    FAILED = "failed"
+
+
+def redact_url(url: str) -> str:
+    """Webhook URLs work like passwords: keep only the host/path prefix and the last 4 characters."""
+    head, _, tail = url.rpartition("/")
+    return f"{head}/…{tail[-4:]}"
+
+
+async def push(
+    url: str,
+    merge_variables: dict[str, Any],
+    *,
+    post: Post,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    retry_delay: float = 60.0,
+) -> PushResult:
+    """POST once; retry once after `retry_delay` on a network error or 5xx. 429 and other 4xx are not retried."""
+    body = encode(merge_variables)
+    for attempt in (1, 2):
+        try:
+            status = await post(url, body)
+        except Exception as ex:  # network-level failure
+            log.warning("TRMNL push to %s failed: %s", redact_url(url), type(ex).__name__)
+        else:
+            if 200 <= status < 300:
+                return PushResult.OK
+            if status == 429:
+                log.warning("TRMNL rate limit hit for %s; skipping until next cycle", redact_url(url))
+                return PushResult.RATE_LIMITED
+            log.warning("TRMNL push to %s returned HTTP %s", redact_url(url), status)
+            if status < 500:
+                return PushResult.FAILED
+        if attempt == 1:
+            await sleep(retry_delay)
+    return PushResult.FAILED
+
+
+def aiohttp_post(session: aiohttp.ClientSession) -> Post:
+    async def post(url: str, body: bytes) -> int:
+        async with session.post(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            timeout=aiohttp.ClientTimeout(total=20),
+        ) as response:
+            return response.status
+
+    return post
