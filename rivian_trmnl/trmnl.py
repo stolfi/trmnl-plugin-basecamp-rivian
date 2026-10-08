@@ -7,6 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from enum import Enum
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -24,9 +25,14 @@ class PushResult(Enum):
 
 
 def redact_url(url: str) -> str:
-    """Webhook URLs work like passwords: keep only the host/path prefix and the last 4 characters."""
-    head, _, tail = url.rpartition("/")
-    return f"{head}/…{tail[-4:]}"
+    """Webhook URLs work like passwords: keep the host and path prefix, and only the last 4 characters
+    of the final path segment. Trailing slashes and query strings are dropped, never echoed."""
+    parts = urlsplit(url)
+    segments = [s for s in parts.path.split("/") if s]
+    if not segments:
+        return f"{parts.scheme}://{parts.netloc}"
+    prefix = "/".join(segments[:-1])
+    return f"{parts.scheme}://{parts.netloc}/{prefix + '/' if prefix else ''}…{segments[-1][-4:]}"
 
 
 async def push(

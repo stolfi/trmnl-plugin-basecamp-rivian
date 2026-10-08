@@ -101,11 +101,16 @@ def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
 
     payload["odometer"] = format_miles(snap.odometer_mi) if snap.odometer_mi is not None else None
     payload["locked"] = snap.locked
-    payload["unlocked"] = ", ".join(snap.unlocked)
+    payload["unlocked"] = _unlocked_text(snap.unlocked)
     if ctx.fetched_at:
         payload["updated"] = format_clock(ctx.fetched_at, ctx.tz)
         payload["stale"] = (ctx.now - ctx.fetched_at > ctx.stale_after) or None
     return _drop_empty(payload)
+
+
+def _unlocked_text(names: list[str]) -> str:
+    """Name up to two open closures; summarize more, so the footer stays on one line."""
+    return ", ".join(names) if len(names) <= 2 else f"{len(names)} closures"
 
 
 def encode(merge_variables: dict[str, Any]) -> bytes:

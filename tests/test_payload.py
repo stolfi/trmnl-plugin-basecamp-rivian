@@ -153,3 +153,13 @@ def test_payload_fixtures_are_valid_and_small(name):
     assert payload["v"] == 1
     assert len(encode(payload)) <= MAX_PAYLOAD_BYTES
     assert None not in payload.values()
+
+
+def test_many_unlocked_closures_are_summarized_so_the_footer_fits():
+    names = ["Front left door", "Front right door", "Rear left door", "Rear right door", "Frunk", "Liftgate"]
+
+    many = build_payload(replace(snapshot_from_fixture(), locked=False, unlocked=names), context())
+    two = build_payload(replace(snapshot_from_fixture(), locked=False, unlocked=names[:2]), context())
+
+    assert many["unlocked"] == "6 closures"
+    assert two["unlocked"] == "Front left door, Front right door"

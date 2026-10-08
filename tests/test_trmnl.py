@@ -82,3 +82,12 @@ def test_logs_never_contain_the_full_webhook_url(caplog):
 
 def test_redact_url_keeps_prefix_and_last_four():
     assert redact_url(URL) == "https://usetrmnl.com/api/custom_plugins/…9abc"
+
+
+@pytest.mark.parametrize("suffix", ["/", "//", "?token=abc", "/?x=y"])
+def test_redact_url_hides_the_credential_even_with_a_trailing_slash_or_query(suffix):
+    assert redact_url(URL + suffix) == "https://usetrmnl.com/api/custom_plugins/…9abc"
+
+
+def test_redact_url_with_a_single_path_segment():
+    assert redact_url("https://example.com/abcdefgh") == "https://example.com/…efgh"

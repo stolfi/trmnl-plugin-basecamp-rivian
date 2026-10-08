@@ -58,7 +58,7 @@ def load_config(path: Path, env: Mapping[str, str] = os.environ) -> Config:
     for i, entry in enumerate(raw.get("vehicles") or []):
         if not isinstance(entry, dict) or not entry.get("vin") or not entry.get("webhook_url"):
             raise ConfigError(f"vehicles[{i}] needs vin and webhook_url")
-        webhook_url = str(entry["webhook_url"]).strip()
+        webhook_url = str(entry["webhook_url"]).strip().rstrip("/")
         if not webhook_url.startswith("https://"):
             raise ConfigError(f"vehicles[{i}].webhook_url must start with https://")
         vehicles.append(

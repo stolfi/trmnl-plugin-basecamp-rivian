@@ -138,7 +138,11 @@ class RivianSource:
 
     async def vehicles(self) -> list[dict[str, Any]]:
         data = await self._call(self._client.get_user_information())
-        return data["data"]["currentUser"]["vehicles"]
+        try:
+            vehicles = data["data"]["currentUser"]["vehicles"]
+            return [v for v in vehicles if isinstance(v, dict) and isinstance(v.get("vin"), str)]
+        except (KeyError, TypeError):
+            raise SourceError("unexpected user-info response shape") from None
 
     async def fetch(self, vehicle: dict[str, Any]) -> RawVehicleData:
         vehicle_id = vehicle["id"]
@@ -156,7 +160,8 @@ class RivianSource:
             if "GRAPHQL_VALIDATION_FAILED" in graphql_codes(ex):
                 raise ValidationFailed(describe_error(ex)) from None
             raise SourceError(describe_error(ex)) from None
-        except (TimeoutError, aiohttp.ClientError) as ex:
+        except (TimeoutError, aiohttp.ClientError, KeyError, TypeError, ValueError) as ex:
+            # network trouble, or the library choking on an unexpected response body
             raise SourceError(type(ex).__name__) from None
 
     async def _query_state(self, vehicle_id: str, fields: Iterable[str]) -> dict[str, Any]:

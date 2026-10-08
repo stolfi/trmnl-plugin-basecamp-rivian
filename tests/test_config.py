@@ -94,3 +94,11 @@ def test_example_config_parses():
 
     cfg = load_config(example, env={})
     assert cfg.vehicles[0].vin == "<VIN>"
+
+
+def test_webhook_trailing_slash_is_removed(tmp_path):
+    text = VALID.replace("custom_plugins/abc", "custom_plugins/abc/")
+
+    cfg = load_config(write(tmp_path, text), env={})
+
+    assert cfg.vehicles[0].webhook_url == "https://usetrmnl.com/api/custom_plugins/abc"

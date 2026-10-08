@@ -206,3 +206,34 @@ def test_login_with_bad_code_raises_auth_error():
 
     with pytest.raises(AuthError):
         run(login("me@example.com", "pw", lambda: "000000", client_factory=lambda: client))
+
+
+def test_user_info_with_an_unexpected_shape_is_a_source_error():
+    client = FakeRivianClient()
+    client.user_info = {"data": {"currentUser": None}}
+
+    async def go():
+        async with make_source(client) as source:
+            return await source.vehicles()
+
+    with pytest.raises(SourceError, match="shape"):
+        run(go())
+
+
+def test_vehicles_without_a_vin_are_skipped():
+    client = FakeRivianClient()
+    client.user_info = {"data": {"currentUser": {"vehicles": [{"id": "x"}, VEHICLE, "junk"]}}}
+
+    async def go():
+        async with make_source(client) as source:
+            return await source.vehicles()
+
+    assert run(go()) == [VEHICLE]
+
+
+def test_a_library_key_error_while_reading_an_error_response_is_a_source_error():
+    client = FakeRivianClient()
+    client.error = KeyError("code")
+
+    with pytest.raises(SourceError, match="KeyError"):
+        run(fetch_with(make_source(client)))

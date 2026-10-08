@@ -109,3 +109,44 @@ def test_snapshot_round_trips_through_dict_and_ignores_unknown_keys():
     data["field_from_a_newer_version"] = 1
 
     assert VehicleSnapshot.from_dict(data) == snap
+
+
+def test_non_numeric_values_blank_only_that_field():
+    raw = load_raw("r2_plugged_in")
+    raw.state["distanceToEmpty"] = {"value": "350"}
+    raw.state["vehicleMileage"] = None
+    raw.parallax["dynamics.vehicle.odometer"]["vehicleMileage"] = "lots"
+    raw.parallax["comfort.cabin.cabin_temperatures"]["cabinClimateInteriorTemperature"] = "warm"
+    raw.parallax["dynamics.tires.state"]["tirePressureFrontLeft"] = "2.4"
+
+    snap = build_snapshot(raw)
+
+    assert snap.range_mi is None and snap.odometer_mi is None and snap.cabin_f is None
+    assert "fl" not in snap.tire_psi and snap.tire_psi["fr"] == 36
+    assert snap.soc_pct == 70 and snap.locked is True and snap.model == "R2"
+
+
+def test_nan_and_infinity_are_not_numbers():
+    raw = load_raw("r2_plugged_in")
+    raw.parallax["energy.high_voltage.battery_state"]["soc"] = float("nan")
+    raw.state["distanceToEmpty"] = {"value": float("inf")}
+
+    snap = build_snapshot(raw)
+
+    assert snap.soc_pct == 70  # falls back to vehicleState.batteryLevel
+    assert snap.range_mi is None
+
+
+def test_wrong_container_types_are_ignored():
+    raw = load_raw("r2_plugged_in")
+    raw.vehicle["vehicle"] = "R2"
+    raw.parallax["body.locks.states"] = ["not", "a", "dict"]
+    raw.parallax["dynamics.tires.state"] = None
+    raw.state["cloudConnection"] = "online"
+
+    snap = build_snapshot(raw)
+
+    assert (snap.model, snap.year) == (None, None)
+    assert snap.locked is None and snap.unlocked == []
+    assert snap.tire_psi == {} and snap.online is None
+    assert snap.soc_pct == 70

@@ -102,3 +102,7 @@ def test_write_previews_creates_one_file_per_device(tmp_path):
 
     assert [p.name for p in paths] == ["charging-og.html", "charging-x.html"]
     assert all(Path(p).read_text().startswith("<!doctype html>") for p in paths)
+
+
+def test_footer_text_never_wraps():
+    assert ".rv-foot span { white-space: nowrap; }" in render_markup(fixture("parked_stale"))

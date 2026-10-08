@@ -200,7 +200,7 @@ def test_one_vehicle_failing_does_not_block_the_other(tmp_path):
     assert payloads[VIN]["state"] == "plugged_in"
 
 
-def test_bad_data_for_one_vehicle_is_isolated(tmp_path):
+def test_a_bad_value_for_one_vehicle_blanks_only_that_value(tmp_path):
     other = "TESTVIN0000000002"
     broken = raw(vin=other)
     broken.state["distanceToEmpty"] = {"value": "not-a-number"}
@@ -209,8 +209,9 @@ def test_bad_data_for_one_vehicle_is_isolated(tmp_path):
 
     payloads = h.cycle(cfg)
 
-    assert other not in payloads
-    assert payloads[VIN]["state"] == "plugged_in"
+    assert "range_mi" not in payloads[other] and payloads[other]["soc"] == 70
+    assert payloads[VIN]["range_mi"] == 217
+    assert len(h.http.posts) == 2
 
 
 def test_dry_run_neither_pushes_nor_saves(tmp_path):
@@ -234,3 +235,31 @@ def test_failed_auth_push_is_retried_next_cycle(tmp_path):
     h.cycle()  # next cycle tries again and succeeds
     assert h.store.load_records()[VIN].auth_error_pushed is True
     assert len(h.http.posts) == 3
+
+
+def test_failure_while_updating_a_vehicle_still_pushes_the_cached_screen_and_goes_stale(tmp_path, monkeypatch, caplog):
+    h = Harness(tmp_path)
+    h.cycle()
+
+    def explode(raw):
+        raise RuntimeError("secret-token-in-message")
+
+    monkeypatch.setattr("rivian_trmnl.app.build_snapshot", explode)
+    h.clock = T0 + timedelta(minutes=121)
+    p = h.cycle()[VIN]
+
+    assert p["soc"] == 70 and p["stale"] is True
+    assert len(h.http.posts) == 2
+    assert "secret-token" not in caplog.text
+
+
+def test_unexpected_error_listing_vehicles_is_an_outage_not_an_abort(tmp_path):
+    h = Harness(tmp_path)
+    h.cycle()
+    h.source.vehicles_error = TypeError("boom")
+
+    h.clock = T0 + timedelta(minutes=121)
+    p = h.cycle()[VIN]
+
+    assert p["stale"] is True and p["soc"] == 70
+    assert len(h.http.posts) == 2

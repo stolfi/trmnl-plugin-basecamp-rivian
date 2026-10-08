@@ -64,15 +64,18 @@ async def run_cycle(cfg: Config, deps: Deps, *, dry_run: bool = False) -> dict[s
     payloads: dict[str, dict[str, Any]] = {}
     for vehicle in cfg.vehicles:
         record = records.setdefault(vehicle.vin, VehicleRecord())
-        try:
-            raw = raw_by_vin.get(vehicle.vin)
-            if raw is not None:
+        raw = raw_by_vin.get(vehicle.vin)
+        if raw is not None:
+            try:
                 await _update_record(record, raw, cfg, deps, now)
+            except Exception as ex:  # keep showing the last good data; it turns Stale on its own
+                log.warning("Could not use new data for %s: %s", mask_vin(vehicle.vin), type(ex).__name__)
+        try:
             payloads[vehicle.vin] = payload = _payload_for(record, vehicle, cfg, now, auth_error)
             if not dry_run:
                 await _push(record, vehicle, payload, auth_error, deps)
-        except Exception:  # one vehicle's bad data must not stop the others
-            log.exception("Updating vehicle %s failed", mask_vin(vehicle.vin))
+        except Exception as ex:  # one vehicle's failure must not stop the others (type only: messages may hold secrets)
+            log.warning("Updating vehicle %s failed: %s", mask_vin(vehicle.vin), type(ex).__name__)
 
     if not dry_run:
         deps.store.save_records(records)
@@ -106,6 +109,8 @@ async def _fetch_all(cfg: Config, deps: Deps) -> tuple[dict[str, RawVehicleData]
         return {}, True
     except SourceError as ex:
         log.warning("Rivian unavailable: %s", ex)
+    except Exception as ex:  # unexpected library or response error: treat as an outage, re-push the cache
+        log.warning("Rivian unavailable: unexpected %s", type(ex).__name__)
     return raw_by_vin, False
 
 

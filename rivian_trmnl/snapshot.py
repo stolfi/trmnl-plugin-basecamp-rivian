@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
@@ -94,68 +95,91 @@ class VehicleSnapshot:
 
 def build_snapshot(raw: RawVehicleData) -> VehicleSnapshot:
     """Merge vehicleState and Parallax into one snapshot. Parallax wins when both have a value."""
-    st, px = raw.state, raw.parallax
-    info = raw.vehicle.get("vehicle") or {}
+    # Rivian changes its schema without notice: any value may be missing or the wrong type.
+    # A bad value blanks that one field; it must never raise and take the whole screen down.
+    st, px = _d(raw.state), _d(raw.parallax)
+    info = _d(_d(raw.vehicle).get("vehicle"))
 
-    battery = px.get("energy.high_voltage.battery_state") or {}
-    charging = px.get("charging.session.status") or {}
-    breakdown = px.get("energy_edge_compute.graphs.charge_session_breakdown") or {}
-    estimate = px.get("charging.session.time_estimation") or {}
-    locks = px.get("body.locks.states") or {}
-    tires = px.get("dynamics.tires.state") or {}
-    gnss = (px.get("dynamics.vehicle.gnss") or {}).get("gnssLocation") or {}
-    cloud = st.get("cloudConnection") or {}
+    battery = _d(px.get("energy.high_voltage.battery_state"))
+    charging = _d(px.get("charging.session.status"))
+    breakdown = _d(px.get("energy_edge_compute.graphs.charge_session_breakdown"))
+    estimate = _d(px.get("charging.session.time_estimation"))
+    locks = _d(px.get("body.locks.states"))
+    tires = _d(px.get("dynamics.tires.state"))
+    gnss = _d(_d(px.get("dynamics.vehicle.gnss")).get("gnssLocation"))
+    cloud = _d(st.get("cloudConnection"))
 
-    soc = _first(battery.get("soc"), _value(st, "batteryLevel"))
-    range_km = _value(st, "distanceToEmpty")
+    soc = _first(_num(battery.get("soc")), _num(_value(st, "batteryLevel")))
+    range_km = _num(_value(st, "distanceToEmpty"))
     odometer_m = _first(
-        (px.get("dynamics.vehicle.odometer") or {}).get("vehicleMileage"),
-        _value(st, "vehicleMileage"),
+        _num(_d(px.get("dynamics.vehicle.odometer")).get("vehicleMileage")),
+        _num(_value(st, "vehicleMileage")),
     )
-    cabin_c = (px.get("comfort.cabin.cabin_temperatures") or {}).get("cabinClimateInteriorTemperature")
+    cabin_c = _num(_d(px.get("comfort.cabin.cabin_temperatures")).get("cabinClimateInteriorTemperature"))
     plug = charging.get("plugConnectionStatus")
-    time_to_full = _first(estimate.get("timeToEndOfCharge"), _value(st, "timeToEndOfCharge"))
+    time_to_full = _first(_num(estimate.get("timeToEndOfCharge")), _num(_value(st, "timeToEndOfCharge")))
     place = _value(st, "geoLocation")
 
     return VehicleSnapshot(
-        vin=raw.vehicle.get("vin", ""),
-        name=raw.vehicle.get("name") or None,
-        model=info.get("model"),
-        year=info.get("modelYear"),
+        vin=str(_d(raw.vehicle).get("vin", "")),
+        name=_str(_d(raw.vehicle).get("name")),
+        model=_str(info.get("model")),
+        year=_int(info.get("modelYear")),
         soc_pct=_round(soc),
         range_mi=_round(range_km * KM_TO_MI) if range_km is not None else None,
-        charge_limit_pct=_round(_value(st, "batteryLimit")),
-        pack_kwh=battery.get("packEnergyKwh"),
+        charge_limit_pct=_round(_num(_value(st, "batteryLimit"))),
+        pack_kwh=_num(battery.get("packEnergyKwh")),
         odometer_mi=round(odometer_m / METRES_PER_MILE, 1) if odometer_m is not None else None,
-        charger_state=_value(st, "chargerState"),
+        charger_state=_str(_value(st, "chargerState")),
         plugged_in=(plug == PLUG_CONNECTED) if plug is not None else None,
-        charging_display_status=charging.get("displayStatus"),
-        charge_power_kw=breakdown.get("power"),
-        energy_added_kwh=breakdown.get("totalChargedEnergy"),
+        charging_display_status=_int(charging.get("displayStatus")),
+        charge_power_kw=_num(breakdown.get("power")),
+        energy_added_kwh=_num(breakdown.get("totalChargedEnergy")),
         time_to_full_min=_round(time_to_full) if time_to_full else None,
         locked=all(v == "locked" for v in locks.values()) if locks else None,
         unlocked=[LOCK_NAMES.get(k, k) for k in _lock_order(locks) if locks[k] != "locked"],
         cabin_f=_round(cabin_c * 9 / 5 + 32) if cabin_c is not None else None,
-        preconditioning=(px.get("comfort.cabin.cabin_preconditioning_status") or {}).get(
-            "cabinPreconditioningStatus"
+        preconditioning=_str(
+            _d(px.get("comfort.cabin.cabin_preconditioning_status")).get("cabinPreconditioningStatus")
         ),
         tire_psi={
-            short: _round(tires[f"tirePressure{long}"] * BAR_TO_PSI)
+            short: _round(_num(tires.get(f"tirePressure{long}")) * BAR_TO_PSI)
             for short, long in TIRES.items()
-            if tires.get(f"tirePressure{long}") is not None
+            if _num(tires.get(f"tirePressure{long}")) is not None
         },
         tire_status={
-            short: tires[f"tirePressureStatus{long}"]
+            short: status
             for short, long in TIRES.items()
-            if tires.get(f"tirePressureStatus{long}") is not None
+            if (status := _str(tires.get(f"tirePressureStatus{long}"))) is not None
         },
-        lat=gnss.get("latitude"),
-        lng=gnss.get("longitude"),
+        lat=_num(gnss.get("latitude")),
+        lng=_num(gnss.get("longitude")),
         place_name=str(place).title() if place and str(place).upper() not in NO_PLACE_VALUES else None,
-        power_state=(px.get("vehicle.power.state") or {}).get("powerState"),
-        gear=_value(st, "gearStatus"),
-        online=cloud.get("isOnline"),
+        power_state=_str(_d(px.get("vehicle.power.state")).get("powerState")),
+        gear=_str(_value(st, "gearStatus")),
+        online=cloud.get("isOnline") if isinstance(cloud.get("isOnline"), bool) else None,
     )
+
+
+def _d(value: Any) -> dict[str, Any]:
+    """The value if it is a dict, else an empty dict."""
+    return value if isinstance(value, dict) else {}
+
+
+def _num(value: Any) -> float | None:
+    """A finite number, or None. Strings, booleans, NaN and infinity are not numbers."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def _int(value: Any) -> int | None:
+    number = _num(value)
+    return None if number is None else int(number)
+
+
+def _str(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
 
 
 def _value(state: dict[str, Any], key: str) -> Any:
