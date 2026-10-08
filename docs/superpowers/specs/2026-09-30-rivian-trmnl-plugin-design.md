@@ -1,210 +1,293 @@
 # Rivian TRMNL Plugin — Design Spec
 
-**Date:** 2026-09-30
+**Date:** 2026-09-30 (revised 2026-10-07 after API spike)
 **Author:** stolfi
 
 ---
 
 ## Overview
 
-A self-hosted Python service that polls Rivian's reverse-engineered GraphQL API every 30 minutes, renders vehicle status screens as self-contained HTML, and pushes them to TRMNL's webhook API for display on an e-ink device.
+A self-hosted Python service that reads vehicle status from Rivian's unofficial cloud API every 30 minutes, reduces it to a small JSON payload, and pushes it to a TRMNL private plugin webhook. A Liquid template stored in the TRMNL plugin renders the payload on TRMNL OG and TRMNL X displays.
 
-Supports all current Rivian models (R1T, R1S, R2, R3). Designed around one vehicle per TRMNL plugin slot, with multiple plugin slots used to display multiple vehicles independently.
+Supports R1T, R1S, R2 and R3. One TRMNL plugin per vehicle.
+
+### Revision notes (2026-10-07)
+
+A spike against a real 2027 R2 and the TRMNL docs invalidated parts of the first draft:
+
+- TRMNL webhooks accept a small JSON `merge_variables` object (5 KB limit, 12 pushes/hour), not rendered HTML. Rendering moved into a Liquid template inside TRMNL; images are referenced by URL.
+- One Liquid template can target both OG and X using TRMNL framework responsive prefixes (`lg:` for X, `1bit:`/`2bit:`/`4bit:` for bit depth), so there is one plugin per vehicle, not per device.
+- On the R2, the standard `vehicleState` query returns only ~12 populated fields. Locks, GPS, cabin temperature, tires, odometer and power state come from **Parallax** (a protobuf-over-websocket channel the `rivian-python-client` library supports).
+- Rivian provides no last-trip data and no outside temperature. The "Last Trip" panel is replaced by **miles driven today**, the original requirement. Outside temperature is dropped.
+- Rivian returns the saved-location name (e.g. `"HOME"`) directly, so named places need no config.
+- Smartcar was evaluated and rejected: its free plan gates charging state and cabin temperature, it has no R2 tire pressure, and Rivian accounts with MFA must re-authorize roughly every 2 weeks.
 
 ---
 
 ## Goals
 
-- Display live Rivian vehicle status on a TRMNL e-ink display (OG and X variants).
-- Support all four current Rivian models with model-matched vehicle photos.
-- Handle two display states — Charging and Parked — with state-appropriate layouts.
-- Require no public IP or port forwarding; all network calls are outbound.
-- Be straightforward to self-host via Docker Compose on a home server or cloud VPS.
+- Show live Rivian status on TRMNL OG (800×480, 1–2 bit) and TRMNL X (1872×1404, 4 bit) from one template.
+- Model-matched vehicle photo for R1T, R1S, R2, R3.
+- Distinct display states: Charging, Plugged in, Driving, Parked.
+- No inbound network access: every connection is outbound HTTPS.
+- Runs unattended for months; re-login is rare, visible on the display, and takes one command.
+- Survives partial API breakage: a missing or renamed Rivian field blanks one value, not the whole screen.
+
+## Non-Goals
+
+- Vehicle commands (lock, climate, charging control).
+- Trip history or outside temperature (not exposed by Rivian's API).
+- Smartcar or Home Assistant as data sources (see Future Work).
 
 ---
 
 ## Architecture
 
-Three logical layers:
-
 ```
-[Rivian GraphQL API]
-        ↑ poll every 30 min (outbound HTTPS)
-[Python poller service]
-        ↓ POST rendered HTML (outbound HTTPS)
-[TRMNL cloud]
-        ↑ device polls for next screen (outbound HTTPS from device)
-[TRMNL e-ink device]
+┌──────────────┐  user info + vehicleState query   ┌──────────────┐
+│              │ ─────────────────────────────────▶│ Rivian cloud │
+│  poller      │  Parallax websocket snapshot      │  (GraphQL)   │
+│  (Docker,    │ ─────────────────────────────────▶└──────────────┘
+│  home server)│  reverse geocode (when moved)     ┌──────────────┐
+│              │ ─────────────────────────────────▶│ Mapbox       │
+│              │  POST merge_variables (~1 KB)     └──────────────┘
+│              │ ─────────────────────────────────▶┌──────────────┐
+└──────────────┘                                   │ TRMNL cloud  │◀── TRMNL device polls
+                                                   │ Liquid render│    (outbound, own schedule)
+                                                   └──────┬───────┘
+                                        fetches image URLs│ (car PNG, Mapbox static map)
 ```
 
-The poller and the TRMNL device never communicate directly. TRMNL's cloud is the intermediary. No inbound ports are needed on the host running the poller.
+The poller never receives inbound connections. TRMNL's renderer fetches the car photo and map tile by URL at render time, so both must be publicly reachable URLs.
+
+### Poll cycle (every `poll_interval_minutes`, default 30)
+
+For each configured vehicle:
+
+1. **Fetch** user info (name, model, year) and the standard `vehicleState` query.
+2. **Snapshot Parallax:** subscribe to the Parallax topics, collect messages until every topic has reported once or 15 seconds pass, then unsubscribe. Parallax returns current state on subscribe even when the car is asleep (verified in spike).
+3. **Merge** both sources into a normalized `VehicleSnapshot` (US units, see Data Mapping). Parallax wins when both provide a field.
+4. **Derive** display state, miles today, stale flag, location text.
+5. **Build** the `merge_variables` payload and **push** it to the vehicle's TRMNL webhook.
+6. **Persist** the snapshot and derived state to `data/state.json`.
+
+Vehicles are processed sequentially; one vehicle's failure does not block the others.
 
 ---
 
 ## Data Layer
 
-### Rivian Authentication
+### Rivian access
 
-Rivian uses a proprietary GraphQL API with email + password + OTP (MFA) authentication. The community library `rivian-python-api` handles the auth flow.
+Library: `rivian-python-client` (async, `import rivian`), version 2.1.0 or later, pinned in `requirements.txt`.
 
-- **First run:** interactive setup script prompts for email/password, Rivian sends an OTP to the user's phone, the script exchanges credentials + OTP for an access token and refresh token, which are saved to `.rivian_tokens.json`.
-- **Subsequent runs:** the service uses the stored refresh token to silently obtain a fresh access token. No human interaction required until the refresh token expires (typically months).
-- The Rivian account password is read from the `RIVIAN_PASSWORD` environment variable — never stored in the config file.
+**Authentication.** The library logs in as the Rivian iOS app (email, password, OTP) and receives session tokens (`app_session_token`, `user_session_token`, `access_token`, `refresh_token`, `csrf_token`). It has no refresh call; it reuses the tokens until Rivian rejects them.
 
-### Data Fetched Per Vehicle
+- **Session lifetime:** spike tokens kept working past 2 days. Rivian's support article on two-factor login reportedly gives mobile-app sessions **6 months**. Treat this as expected-but-unverified; the design must handle expiry gracefully whatever the real lifetime is.
+- **Credentials:** the password is never stored. It is typed into the `login` command and discarded. Recommended: use a dedicated Rivian **guest driver account** rather than the owner login.
+- **Expiry handling:** an authentication error from Rivian sets `auth_error` in the payload, pushes it once, and logs `Rivian login needed: run "docker compose run --rm rivian-trmnl login"`. The display shows a "Rivian login needed" banner. Polling continues and recovers automatically once new tokens are saved.
 
-One GraphQL query per vehicle per 30-minute poll:
+### Field-level resilience
 
-| API Field | Used For |
-|---|---|
-| `vehicleName`, `model`, `year`, `drivetrainConfig` | Display name, model image selection, subtitle |
-| `batteryLevel`, `distanceToEmpty` | Charge %, estimated range |
-| `chargerStatus`, `chargeRate`, `chargingAmperage` | State badge, charge rate (kW) |
-| `timeToEndOfCharge`, `chargeLimit` | Full-by time, limit % and full-capacity range |
-| `rangeAddedSinceLastChargeSession` | Range added (mi) |
-| `vehicleOdometer` | Footer odometer |
-| `closureStatuses` | Locked/unlocked status |
-| `gnssLocation` (lat/lng) | Mapbox map tile + reverse geocoding |
-| `cabinClimateInteriorTemperature`, `exteriorTemperature`, `climateStatus` | Cabin panel |
-| `tirePressures` (×4) | Tires panel (TRMNL X only) |
-| `lastTripDistanceDriven`, `lastTripDuration`, `lastTripEnergyConsumption`, `lastTripStartTime` | Last trip panel |
+Rivian changes its GraphQL schema without notice. The spike hit two breaks in one library release (`gnssLocation` rejected in `vehicleState`; `getLiveSessionData` removed).
 
-### Local Cache
+- The `vehicleState` query requests only the fields this project needs (listed below), not the library's full default set.
+- If the server returns `GRAPHQL_VALIDATION_FAILED`, the poller bisects the field list to find the rejected fields, drops them, logs a warning naming them, and caches the dropped set for the process lifetime.
+- Every snapshot field is optional. The template renders `—` for missing values.
 
-After each poll, fetched data for all vehicles is written to `vehicle_cache.json`. The template renderer reads from this file, decoupling rendering from polling. The cache timestamp drives the stale badge: if the cache is more than 120 minutes old when a render is triggered, `is_stale` is set to `true`.
+### Data mapping
 
-### Geocoding & Map Tiles
+All values below were observed on the spike R2 unless marked **unverified**.
 
-Rivian provides GPS coordinates, not place names. Two Mapbox calls per vehicle (cached, only re-fetched when the vehicle has moved more than ~100 m):
+| Snapshot field | Source | Raw unit / form | Conversion |
+|---|---|---|---|
+| `name` | user info `vehicles[].name` | string | — |
+| `model` | user info `vehicle.model` | `R1T`/`R1S`/`R2`/`R3` | — |
+| `year` | user info `vehicle.modelYear` | int | — |
+| `soc_pct` | Parallax `energy.high_voltage.battery_state.soc` (fallback `vehicleState.batteryLevel`) | % float | round to int |
+| `range_mi` | `vehicleState.distanceToEmpty` | km | × 0.621371, round |
+| `charge_limit_pct` | `vehicleState.batteryLimit` | % | — |
+| `pack_kwh` | Parallax `battery_state.packEnergyKwh` | kWh | — |
+| `odometer_mi` | Parallax `dynamics.vehicle.odometer.vehicleMileage` (fallback `vehicleState.vehicleMileage`) | metres | ÷ 1609.344 |
+| `charger_state` | `vehicleState.chargerState` | e.g. `charging_ready` | see State Mapping |
+| `plugged_in` | Parallax `charging.session.status.plugConnectionStatus` | code (`1` observed while plugged in) | **unverified** code meanings |
+| `charging_display_status` | Parallax `charging.session.status.displayStatus` | code | **unverified** code meanings |
+| `charge_power_kw`, `energy_added_kwh`, `time_to_full_min` | Parallax `charging.session.time_estimation`, `energy_edge_compute.graphs.charge_session_breakdown`; `vehicleState.timeToEndOfCharge` | **unverified** (empty when not charging) | see Charging Verification |
+| `locked` | Parallax `body.locks.states` | per-closure `locked`/`unlocked` | `true` only if every reported closure is locked |
+| `unlocked_closures` | same | — | list of names, for display when unlocked |
+| `cabin_f` | Parallax `comfort.cabin.cabin_temperatures.cabinClimateInteriorTemperature` | °C | × 9/5 + 32, round |
+| `preconditioning` | Parallax `comfort.cabin.cabin_preconditioning_status` | `off`/… | — |
+| `tires_psi` (fl, fr, rl, rr) | Parallax `dynamics.tires.state` | bar | × 14.5038, round |
+| `tires_status` (fl, fr, rl, rr) | same | `OK`/`Warning` | — |
+| `lat`, `lng` | Parallax `dynamics.vehicle.gnss.gnssLocation` | degrees | — |
+| `place_name` | `vehicleState.geoLocation` | saved-location label, e.g. `HOME` | title-case; absent when not at a saved place (**unverified** away-from-home behavior) |
+| `power_state` | Parallax `vehicle.power.state` | `sleep` observed | other values **unverified** |
+| `gear` | `vehicleState.gearStatus` | null on R2 in spike | used only if present |
+| `online`, `last_sync` | `vehicleState.cloudConnection` | bool, ISO time | — |
+| `data_time` | newest `timeStamp` across all fields used | ISO time | drives staleness |
 
-- **Reverse geocoding:** converts lat/lng to a human-readable location (`"Home · Asheville, NC"`).
-- **Static map tile (TRMNL X only):** fetches a 512×200 grayscale PNG centered on the vehicle's coordinates.
+### Charging verification
 
-Both are base64-encoded and embedded in the rendered HTML.
+The spike ran while the car was plugged in but not charging (at its 70% limit), so live charging values were empty. **The first implementation task captures Parallax and `vehicleState` output during an active charge** and finalizes the mapping for `charge_power_kw`, `energy_added_kwh`, `time_to_full_min`, and the `displayStatus`/`plugConnectionStatus` codes. Until then these fields are optional and the charging row hides any value that is missing.
+
+### Miles today
+
+- `data/state.json` stores, per vehicle, `{date, odometer_at_midnight_mi, yesterday_mi}`.
+- On the first poll of a new local date (per `timezone`), the previous day's total is saved as `yesterday_mi` and the baseline resets to the current odometer.
+- `miles_today = odometer_mi − odometer_at_midnight_mi`, floored at 0.
+- If the service was down across midnight, the first poll of the day becomes the baseline, so miles driven before that poll are not counted. That is acceptable.
+
+### Location
+
+- **Place line:** `place_name` if Rivian provides one (e.g. "Home"). Otherwise the Mapbox reverse-geocoded street or neighborhood.
+- **City line:** Mapbox reverse geocode, `"City, ST"`.
+- **Parked duration:** time since the GPS position last moved more than 100 m, tracked in `data/state.json` (`parked_since`). Rendered as `"Parked 2 h"`. Hidden while driving.
+- **Geocoding cache:** reverse geocoding is called only when the position has moved more than 100 m since the last lookup. Results are stored in `data/state.json`.
+- **Map (X only):** the poller builds a Mapbox Static Images URL (light style, 512×256 @2x, pin at the vehicle) and sends it as `map_url`. TRMNL's renderer fetches it. Use a Mapbox **public** token restricted to the Static Images and Geocoding scopes, since the URL is stored in TRMNL.
+- **Mapbox failure:** fall back to the cached place/city; omit `map_url`.
+
+### Staleness
+
+- `stale` is true when `now − data_time > stale_threshold_minutes` (default 120). This catches both a failed poll (cached data re-pushed) and a car that has been offline.
+- `offline` is true when `cloudConnection.isOnline` is false. It is shown only together with `stale`, as a `Stale · offline` pill. A sleeping car with recent data is normal and shows nothing.
 
 ---
 
-## Display States
+## Display
 
-### Charging State
+### State mapping
 
-Shown when `chargerStatus` indicates active charging.
+Evaluated in order; first match wins.
 
-Top-right panel contains:
-- `⚡ CHARGING` badge
-- Hero charge % + estimated range
-- Charge progress bar with limit marker and full-capacity label
-- Charging row: Rate (kW) · Added (mi) · Full by (time) · At 100% range (TRMNL X adds this fourth column)
+| State | Condition | Badge |
+|---|---|---|
+| Driving | `gear` in drive/reverse, or (`power_state` indicates drive **[unverified value]** ) | `▶ DRIVING` |
+| Charging | `charger_state == "charging_active"` **[unverified value]** or `charge_power_kw > 0` | `⚡ CHARGING` |
+| Plugged in | `plugged_in` true, not charging (e.g. complete or at limit; spike value `charging_ready`) | `🔌 PLUGGED IN` |
+| Parked | otherwise | `📍 PARKED` |
 
-### Parked State
+The exact Driving and Charging values are finalized in the charging-verification task. A drive capture can be recorded the same way.
 
-Shown when the vehicle is not actively charging.
+### Layout
 
-Top-right panel contains:
-- `📍 PARKED` badge
-- Hero charge % + estimated range
-- Charge progress bar with limit marker and full-capacity label
-- No charging row
-
----
-
-## Templates
-
-Four Jinja2 HTML templates cover the device × state combinations:
+Single full-screen layout, following the user's mockups in `mockups/`. The OG and X differ through responsive classes, not separate templates.
 
 ```
-templates/
-  og_charging.html.j2
-  og_parked.html.j2
-  x_charging.html.j2
-  x_parked.html.j2
+┌──────────────────────────┬──────────────────────────────────┐
+│ [car photo]              │ [STATE BADGE]                    │
+│                          │  62%              EST. RANGE     │
+│ Electric Mayhem          │                   194 mi         │
+│ R2 · 2027                │ [██████████░░|  ] Limit 80% · 250 mi │
+│                          │ Charging row (Charging only)     │
+├──────────────┬───────────┴────────┬─────────────────────────┤
+│ TODAY        │ LOCATION           │ CABIN                   │
+│ 23 mi        │ Home               │ 68°                     │
+│ Yesterday 31 │ Asheville, NC      │ Preconditioning off     │
+│              │ Parked 2 h         │ Tires OK (OG) / 4× psi (X) │
+│              │ [map — X only]     │                         │
+├──────────────┴────────────────────┴─────────────────────────┤
+│ RIVIAN   18,204 mi   🔒 Locked        Updated 7:42 AM [Stale]│
+└─────────────────────────────────────────────────────────────┘
 ```
 
-OG and X templates share the same layout structure and variable names. The X variants use larger typography, add the fourth charging column, include the Mapbox map tile in the location panel, show tire pressures, and add battery-used % to the last trip panel.
+**Differences between OG and X** (via `lg:` and bit-depth classes):
 
-### Layout Structure (both devices)
+| Element | OG (800×480) | X (1872×1404) |
+|---|---|---|
+| Charging row | one line: `+11.5 kW · Full by 6:40 AM` | four cells: Rate · Added · Full by · At 100% |
+| Location | text only | text + map image |
+| Tires | one line in Cabin panel: `Tires OK` or `Tire low: FL` | four psi values |
+| Typography | base sizes | `lg:` larger sizes |
+| Car photo | dithered by TRMNL to 1–2 bit | 4-bit grayscale |
 
-```
-┌─────────────────────────────────────────────────┐
-│ [Car photo]          │  [State badge]            │
-│ [Vehicle name]       │  [Hero charge %] [Range]  │
-│ [Model·Motor·Year]   │  [Progress bar]           │
-│                      │  [Charging row — if chrgng]│
-├──────────────────────┴───────────────────────────┤
-│  LAST TRIP      │  LOCATION        │  CABIN       │
-│  Route A→B      │  Place name      │  Interior °  │
-│  Distance · Time│  City, ST · dur  │  Exterior °  │
-│  Efficiency     │  [Map tile — X]  │  Climate     │
-│  [Batt used — X]│                  │  [Tires — X] │
-├─────────────────────────────────────────────────┤
-│ RIVIAN   🔢 18,204 mi   🔒 Locked   Updated 7:42 AM [Stale] │
-└─────────────────────────────────────────────────┘
-```
+**Header subtitle:** `model · year` (e.g. `R2 · 2027`). Rivian's API does not expose motor configuration; an optional per-vehicle `trim` config value (e.g. `QUAD-MOTOR`) is inserted between them when set.
 
-### Template Variables
+**Banners** (replace the state badge, highest priority first):
+- `auth_error` → "Rivian login needed".
+- No snapshot yet → "Waiting for first update".
 
-```
-vehicle.name                     "Blue Ridge"
-vehicle.model                    "R1T"
-vehicle.motor                    "QUAD-MOTOR"
-vehicle.year                     "2025"
-vehicle.image_b64                base64-encoded model-matched PNG
-vehicle.state                    "charging" | "parked"
+**Footer:** RIVIAN wordmark · odometer · lock status (`Locked` or `Unlocked: Liftgate`) · `Updated h:mm AM` in the configured timezone · `Stale` pill when `stale`.
 
-vehicle.charge_pct               62
-vehicle.range_mi                 194
-vehicle.charge_limit_pct         80
-vehicle.full_range_mi            250
+### Derived values
 
-# Charging state only:
-vehicle.charge_rate_kw           11.5
-vehicle.range_added_mi           38
-vehicle.full_by_time             "6:40 AM"
-vehicle.at_100_range_mi          314        # X only
+- `range_at_limit_mi = range_mi / soc_pct × charge_limit_pct`
+- `range_at_100_mi = range_mi / soc_pct × 100`
+- `full_by` = now + `time_to_full_min`, formatted `h:mm AM` in the configured timezone.
+- All derived values are omitted when an input is missing or `soc_pct` is 0.
 
-vehicle.odometer_mi              18204
-vehicle.is_locked                true
+### Vehicle images
 
-vehicle.last_trip.route          "Work → Home"
-vehicle.last_trip.time           "Yesterday 5:48 PM"  # derived: "Today HH:MM AM/PM" if same day, "Yesterday HH:MM" if prior day, else "Mon HH:MM"
-vehicle.last_trip.distance_mi    23.4
-vehicle.last_trip.duration_min   38
-vehicle.last_trip.efficiency     2.1        # mi/kWh
-vehicle.last_trip.battery_used_pct  -9     # X only; derived: -(energy_consumed / battery_capacity * 100)
-
-vehicle.location.name            "Home"
-vehicle.location.city_state      "Asheville, NC"
-vehicle.location.parked_duration "2h"       # derived: floor((now - parked_since) / 3600)h
-vehicle.location.parked_since    "5:48 PM"  # X only; derived: lastTripStartTime + lastTripDuration
-vehicle.location.map_b64         base64 Mapbox tile  # X only
-
-vehicle.cabin.interior_f         68
-vehicle.cabin.exterior_f         54
-vehicle.cabin.climate_status     "Climate off" | "Keep on · 72°"
-
-vehicle.tires.fl                 48         # X only
-vehicle.tires.fr                 48         # X only
-vehicle.tires.rl                 47         # X only
-vehicle.tires.rr                 48         # X only
-
-vehicle.updated_at               "7:42 AM"
-vehicle.is_stale                 false      # true if cache >120 min old
-```
-
-### Vehicle Image Selection
-
-The renderer maps the Rivian API model string to a local PNG:
-
-| API model value | Image file |
+| `model` | Image |
 |---|---|
 | `R1T` | `images/r1t.png` |
 | `R1S` | `images/r1s.png` |
 | `R2` | `images/r2.png` |
 | `R3` | `images/r3.png` |
 
-Images are 400×280 px grayscale PNGs with transparent or white backgrounds. They are base64-encoded at render time and embedded inline so the HTML payload is fully self-contained and requires no external image fetches by TRMNL's renderer.
+- Images are grayscale PNGs, about 400 px wide, on a transparent or white background (provided by the user).
+- The payload sends `image_url = image_base_url + "/" + filename`. `image_base_url` is required config and must be publicly reachable by TRMNL's renderer, for example the raw-content URL of a public GitHub repository or any static host.
+- Unknown model → `image_url` is omitted and the template hides the photo.
 
-If the API returns an unrecognized model string, the renderer omits the car image and leaves the top-left panel text-only (name + subtitle only).
+---
+
+## TRMNL Integration
+
+### Plugin setup (manual, once per vehicle)
+
+1. In TRMNL, create a **Private Plugin** with the **Webhook** strategy.
+2. Paste the template from `trmnl/full.liquid` (and `trmnl/shared.liquid` if used) into the Markup Editor.
+3. Copy the plugin's webhook URL into `config.yaml`.
+4. Add the plugin to the device's playlist (OG and/or X).
+
+Only the **Full** layout is supported. Half and quadrant layouts are out of scope.
+
+### Payload
+
+`POST <webhook_url>` with `Content-Type: application/json`:
+
+```json
+{
+  "merge_variables": {
+    "v": 1,
+    "name": "Electric Mayhem",
+    "subtitle": "R2 · 2027",
+    "image_url": "https://…/images/r2.png",
+    "state": "charging",
+    "soc": 62,
+    "range_mi": 194,
+    "limit": 80,
+    "range_at_limit_mi": 250,
+    "range_at_100_mi": 313,
+    "charging": {"kw": 11.5, "added_mi": 38, "full_by": "6:40 AM"},
+    "today_mi": 23,
+    "yesterday_mi": 31,
+    "place": "Home",
+    "city": "Asheville, NC",
+    "parked": "2 h",
+    "map_url": "https://api.mapbox.com/styles/v1/…",
+    "cabin_f": 68,
+    "precond": "off",
+    "tires": {"psi": [35, 36, 36, 37], "status": "OK", "low": []},
+    "odometer_mi": 18204,
+    "locked": true,
+    "unlocked": [],
+    "updated": "7:42 AM",
+    "stale": false,
+    "auth_error": false
+  }
+}
+```
+
+- Keys with no value are omitted, not sent as `null`. `charging` is sent only in the Charging state.
+- `v` is a payload schema version, so template and poller changes can be coordinated.
+- **Size budget:** under 2 KB (well below the 5 KB limit). A unit test enforces this against a worst-case fixture.
+- **Rate budget:** 2 pushes/hour per plugin at the default interval, against TRMNL's limit of 12/hour. Whether that limit is per plugin or per account is unverified. If it is per account, the interval supports up to 6 vehicles.
+
+### Push failure
+
+- 429 → skip until the next cycle.
+- Other non-2xx or network error → retry once after 60 s, then skip until the next cycle.
+- Log the status code but never the webhook URL in full (it acts as a credential).
 
 ---
 
@@ -213,125 +296,147 @@ If the API returns an unrecognized model string, the renderer omits the car imag
 ### `config.yaml`
 
 ```yaml
-rivian:
-  email: your@email.com
-  tokens_file: .rivian_tokens.json   # gitignored
-
-mapbox:
-  api_key: pk.ey...                  # free tier sufficient
-
+timezone: America/New_York        # used for "Updated", full-by, and the miles-today rollover
 poll_interval_minutes: 30
 stale_threshold_minutes: 120
 
-# One entry per TRMNL plugin slot.
-# Each vehicle × device type = one slot.
-plugins:
-  - vin: 7PDSGDBS4NN000001
-    device: og
-    webhook_url: https://usetrmnl.com/api/custom_plugins/AAA
-  - vin: 7PDSGDBS4NN000001
-    device: x
-    webhook_url: https://usetrmnl.com/api/custom_plugins/BBB
-  - vin: 7FCTGDBS4NN000002
-    device: og
-    webhook_url: https://usetrmnl.com/api/custom_plugins/CCC
+mapbox_token: pk.ey...            # public token, Static Images + Geocoding scopes
+image_base_url: https://raw.githubusercontent.com/<user>/<repo>/main/images
+
+vehicles:
+  - vin: <VIN>                    # from `login` output
+    webhook_url: https://usetrmnl.com/api/custom_plugins/<uuid>
+    trim: null                    # optional subtitle text, e.g. QUAD-MOTOR
 ```
 
-`config.yaml` (with real values) and `.rivian_tokens.json` are gitignored. `config.example.yaml` with placeholder values is committed.
+- `config.yaml` is gitignored; `config.example.yaml` is committed.
+- Vehicles on the Rivian account that are not listed are ignored.
+- The Mapbox token may also come from the `MAPBOX_TOKEN` environment variable, which overrides the file.
 
-### Environment Variables
+### `data/` directory (gitignored, mounted as a volume)
 
-| Variable | Purpose |
+| File | Contents | Permissions |
+|---|---|---|
+| `tokens.json` | Rivian session tokens | `0600` |
+| `state.json` | last snapshot per vehicle, odometer baselines, parked-since, geocode cache | `0644` |
+
+The directory is mounted, not individual files: Docker creates a directory when a bind-mounted file does not exist yet, and tokens are rewritten on login.
+
+---
+
+## Commands
+
+Entry point `python -m rivian_trmnl <command>`, wrapped by Docker Compose:
+
+| Command | Purpose |
 |---|---|
-| `RIVIAN_PASSWORD` | Rivian account password (required, never in config file) |
-| `MAPBOX_API_KEY` | Overrides `mapbox.api_key` in config (optional) |
+| `login` | Interactive: prompts for email, password, OTP; saves `data/tokens.json`; prints vehicles (name, model, VIN) for `config.yaml`. |
+| `run` | Default container command: poll loop forever. |
+| `once [--dry-run]` | One poll cycle. `--dry-run` prints each vehicle's payload instead of pushing. |
+| `preview [--fixture NAME] [--device og\|x]` | Renders `trmnl/full.liquid` locally with a payload (fixture or live dry-run) to `preview/<name>-<device>.html`, for comparison with `mockups/`. |
+| `capture` | Records raw `vehicleState` and Parallax output to `data/captures/<timestamp>/` with GPS coordinates and VIN redacted. Used for the charging verification and for new test fixtures. |
+
+### Docker Compose
+
+```yaml
+services:
+  rivian-trmnl:
+    build: .
+    restart: unless-stopped
+    command: run
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./data:/app/data
+```
+
+First-time setup:
+
+```bash
+cp config.example.yaml config.yaml          # fill in timezone, Mapbox token, image URL
+docker compose run --rm rivian-trmnl login  # email, password, OTP; prints VINs
+# add VINs + TRMNL webhook URLs to config.yaml
+docker compose run --rm rivian-trmnl once --dry-run   # check payloads
+docker compose up -d
+```
 
 ---
 
 ## Project Layout
 
 ```
-trmnl-plugin-rivian/
-  config.example.yaml
-  config.yaml                  # gitignored
-  .rivian_tokens.json          # gitignored
-  setup.py                     # one-time auth + VIN discovery
-  poller.py                    # main poll loop
-  rivian_client.py             # Rivian GraphQL API wrapper
-  renderer.py                  # Jinja2 rendering + base64 image embedding
-  trmnl_client.py              # TRMNL webhook push
-  geocoder.py                  # Mapbox reverse geocode + static map tile
-  templates/
-    og_charging.html.j2
-    og_parked.html.j2
-    x_charging.html.j2
-    x_parked.html.j2
-  images/
-    r1s.png
-    r1t.png
-    r2.png
-    r3.png
-  mockups/                     # design reference, not deployed
-  docker-compose.yaml
-  Dockerfile
-  requirements.txt
-  .gitignore
+rivian_trmnl/
+  __main__.py        # CLI dispatch
+  config.py          # load + validate config.yaml
+  rivian_source.py   # login, user info, vehicleState (with field bisection), Parallax snapshot
+  snapshot.py        # VehicleSnapshot dataclass + raw→normalized mapping and unit conversion
+  derive.py          # display state, miles today, staleness, derived ranges, formatting
+  location.py        # place/city resolution, Mapbox geocode + static map URL, parked-since
+  payload.py         # snapshot + derived → merge_variables (size-checked)
+  trmnl.py           # webhook push with retry policy
+  store.py           # data/state.json + data/tokens.json persistence
+  preview.py         # local Liquid render
+trmnl/
+  full.liquid        # TRMNL markup, pasted into the plugin's Markup Editor
+tests/
+  fixtures/          # redacted spike/capture JSON (R2 parked, plugged in; charging once captured)
+  test_*.py
+images/              # r1s.png r1t.png r2.png r3.png
+mockups/             # design reference, not deployed
+config.example.yaml
+Dockerfile
+docker-compose.yaml
+requirements.txt
+.gitignore           # config.yaml, data/, smartcar.yaml, spike/, .superpowers/, preview/
 ```
-
----
-
-## Setup & Deployment
-
-### First-Time Setup
-
-```bash
-# 1. Configure
-cp config.example.yaml config.yaml
-# Edit config.yaml: fill in email, Mapbox API key, TRMNL webhook URLs
-
-# 2. Authenticate with Rivian (interactive — handles MFA OTP)
-export RIVIAN_PASSWORD=yourpassword
-python setup.py
-# Prints discovered VINs to paste into config.yaml
-# Saves .rivian_tokens.json
-
-# 3. Start the service
-docker compose up -d
-
-# First push to TRMNL occurs within 30 minutes
-```
-
-### Docker Compose
-
-```yaml
-services:
-  rivian-poller:
-    build: .
-    restart: unless-stopped
-    environment:
-      - RIVIAN_PASSWORD=${RIVIAN_PASSWORD}
-    volumes:
-      - ./config.yaml:/app/config.yaml
-      - ./.rivian_tokens.json:/app/.rivian_tokens.json
-      - ./images:/app/images
-```
-
-A `systemd` unit file is also provided for non-Docker deployments.
 
 ---
 
 ## Error Handling
 
-- **Rivian API failure:** log the error, skip the push for this cycle, retry next poll. Do not overwrite the cache with partial data.
-- **Token expiry:** if a token refresh fails, log a clear error message prompting the user to re-run `setup.py`.
-- **Mapbox failure:** use the cached geocode result if available; omit the map tile if the tile fetch fails (location panel degrades to text-only).
-- **TRMNL push failure:** log the HTTP status, retry once after 60 seconds, then skip until next poll cycle.
+| Failure | Behavior |
+|---|---|
+| Rivian auth rejected | Push payload with `auth_error: true` (once per failure streak), log the login command, keep polling. |
+| `GRAPHQL_VALIDATION_FAILED` | Bisect and drop the rejected fields, log them, continue with the rest. |
+| Other Rivian error or timeout | Re-push the cached snapshot (staleness computed from `data_time`), log, retry next cycle. |
+| Parallax snapshot incomplete after 15 s | Use the topics received; missing fields fall back to `vehicleState` or are omitted. |
+| Mapbox error | Use the cached place/city; omit `map_url`. |
+| TRMNL push failure | See Push failure. |
+| One vehicle fails | Others still process. |
+| Corrupt `state.json` | Log, move it to `state.json.bad`, start fresh. |
+
+**Logging hygiene:** `rivian-python-client` exceptions include request headers and bodies, which contain session tokens ([upstream issue #209](https://github.com/bretterer/rivian-python-client/issues/209)). The poller logs only the exception class, the HTTP status and the GraphQL error codes or messages, never the raw exception text. Webhook URLs, tokens and coordinates are never logged.
 
 ---
 
-## Out of Scope
+## Testing
 
-- Rivian API write operations (climate control, lock/unlock, etc.)
-- TRMNL plugin installation automation (user creates plugin slots manually in the TRMNL dashboard)
-- Support for models beyond R1T, R1S, R2, R3 (extensible by adding an image and a model mapping entry)
-- Driving state (vehicle in motion) — treated as parked for display purposes
+- **Fixtures:** redacted R2 spike data (parked/plugged-in `vehicleState`, Parallax messages, user info). Charging and driving fixtures are added via `capture` during implementation. Fixtures never contain real VINs or coordinates.
+- **Unit tests:**
+  - Raw → snapshot mapping and unit conversions (km, metres, °C, bar).
+  - Parallax-over-`vehicleState` precedence and missing-field tolerance.
+  - State mapping table, including the banner priorities.
+  - Miles-today rollover across local midnight, DST change, and service downtime.
+  - Staleness and offline logic.
+  - Derived ranges, including zero/missing `soc_pct`.
+  - Field bisection against a fake client that rejects named fields.
+  - Payload omits empty keys, stays under 2 KB on a worst-case fixture, and never includes tokens.
+  - Push retry policy (429, 5xx, network error) against a fake HTTP server.
+- **Template tests:** render `trmnl/full.liquid` with python-liquid for every fixture and state. Assert it renders without errors and shows the expected key strings (state badge, banners, `—` for missing values).
+- **Visual check:** `preview` output for OG and X compared by eye against `mockups/`. Final acceptance is the real device.
+
+---
+
+## Risks
+
+- **Unofficial API.** Rivian can change or block it at any time. Mitigations: field-level degradation, a pinned library version, and the `capture` command to diagnose breakages quickly.
+- **Session lifetime unknown.** The 6-month figure is from Rivian's description of app sessions, not verified for this client. Mitigation: visible on-screen banner and a one-command login.
+- **Rivian terms of service.** Using a reverse-engineered API may conflict with them. Personal, read-only use at a 30-minute interval keeps the footprint small.
+
+---
+
+## Future Work (out of scope)
+
+- **Home Assistant as the data source.** When the HA Rivian integration supports Parallax for the R2 ([PR #270](https://github.com/bretterer/home-assistant-rivian/pull/270)), an HA automation could send the same `merge_variables` payload. The template and payload schema are the contract that makes this a drop-in replacement.
+- **Smartcar** as an official-API fallback (rejected for now: free-plan gating and 2-week re-auth with MFA).
+- Half and quadrant TRMNL layouts, and mashups.
+- Week or month mileage, charging history.
