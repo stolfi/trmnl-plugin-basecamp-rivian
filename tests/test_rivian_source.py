@@ -261,3 +261,26 @@ def test_software_version_problems_never_break_the_fetch():
 
     client.ota_error, client.ota = None, {"data": {"getVehicle": None}}
     assert run(fetch_with(make_source(client, parallax_timeout=0.1))).ota == {}
+
+
+def test_pictures_are_limited_to_this_vehicle_and_the_views_we_show():
+    def image(**changes):
+        base = {"vehicleId": VEHICLE["id"], "design": "light", "size": "large", "placement": "in-use", "url": "https://r/a"}
+        return base | changes
+
+    client = FakeRivianClient()
+    client.images = [
+        image(),
+        image(placement="side-charging", url="https://r/b"),
+        image(placement="three-quarter", url="http://insecure"),
+        image(placement="rear"),
+        image(design="dark", url="https://r/dark"),
+        image(vehicleId="someone-else", url="https://r/other"),
+    ]
+    assert run(fetch_with(make_source(client, parallax_timeout=0.1))).images == {
+        "in-use": "https://r/a",
+        "side-charging": "https://r/b",
+    }
+
+    client.images = None
+    assert run(fetch_with(make_source(client, parallax_timeout=0.1))).images == {}

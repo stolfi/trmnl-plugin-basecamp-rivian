@@ -11,6 +11,7 @@ from rivian_trmnl.derive import Mileage
 from rivian_trmnl.location import Geo, Parked
 from rivian_trmnl.payload import MAX_PAYLOAD_BYTES, Context, build_payload, encode
 from rivian_trmnl.snapshot import CLOSURE_NAMES, LOCK_NAMES, RawVehicleData, VehicleSnapshot, build_snapshot
+from rivian_trmnl.usage import Usage
 
 FIXTURES = Path(__file__).parent / "fixtures"
 NOW = datetime(2026, 9, 30, 23, 5, tzinfo=UTC)
@@ -128,6 +129,7 @@ def test_worst_case_payload_fits_the_size_budget():
         tire_status={"fl": "Warning", "fr": "Warning", "rl": "Warning", "rr": "Warning"},
         odometer_mi=999_999.0,
         update_version="2026.50.0",
+        images={"side-charging": "https://rivian.com/" + "x" * 180},
     )
     ctx = context(
         vehicle=VehicleConfig("V", "https://x", trim="QUAD-MOTOR PERFORMANCE"),
@@ -213,3 +215,37 @@ def test_a_week_without_driving_does_not_divide_by_zero():
     daily = {date(2026, 9, 29): 0.0}
     week = build_payload(snapshot_from_fixture(), context(daily_miles=daily, mileage=None))["week"]
     assert week["days"][5] == {"d": "T", "mi": 0, "h": 0}
+
+
+@pytest.mark.parametrize(
+    ("changes", "view"),
+    [
+        ({}, "side-charging"),
+        ({"charger_state": "charging_active"}, "side-charging"),
+        ({"gear": "drive"}, "in-use"),
+        ({"plugged_in": False}, "three-quarter"),
+    ],
+)
+def test_picture_follows_the_state(changes, view):
+    images = {name: f"https://r/{name}" for name in ("three-quarter", "side-charging", "in-use")}
+    payload = build_payload(replace(snapshot_from_fixture(), images=images, **changes), context())
+    assert (payload["image_view"], payload["image_url"]) == (view, f"https://r/{view}")
+
+
+def test_stock_photo_is_used_when_rivian_has_no_picture_for_the_state():
+    payload = build_payload(replace(snapshot_from_fixture(), images={"in-use": "https://r/x"}), context())
+    assert payload["image_url"].endswith("/images/r2.png") and "image_view" not in payload
+
+
+def test_drive_stats():
+    usage = Usage(
+        at=NOW, odometer_mi=381.5, soc=69.0, state="parked", still_since=NOW - timedelta(hours=20),
+        idle_since=NOW - timedelta(hours=14), idle_soc=70.2, drive_mi=8.4, drive_end=NOW - timedelta(hours=20),
+        days={date(2026, 9, 30): (31.0, 10.0)},
+    )  # fmt: skip
+    p = build_payload(replace(snapshot_from_fixture(), plugged_in=False), context(usage=usage))
+
+    assert (p["parked"], p["idle_loss"]) == ("20 h", "−1.2% in 14 h")
+    assert p["last_drive"] == {"mi": 8, "at": "Tue 11:05 PM"}
+    assert (p["mi_per_kwh"], p["measured"]) == (3.1, True)
+    assert "last_drive" not in build_payload(replace(snapshot_from_fixture(), gear="drive"), context(usage=usage))

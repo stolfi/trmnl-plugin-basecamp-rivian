@@ -12,6 +12,7 @@ from .config import VehicleConfig
 from .derive import (
     CHARGING,
     DRIVING,
+    PLUGGED_IN,
     WEEK,
     Mileage,
     display_state,
@@ -24,10 +25,13 @@ from .derive import (
 )
 from .location import Geo, Parked
 from .snapshot import VehicleSnapshot
+from .usage import Usage
 
 SCHEMA_VERSION = 1
 MAX_PAYLOAD_BYTES = 2048  # self-imposed; TRMNL's limit is 5 KB
 IMAGES = {"R1T": "r1t.png", "R1S": "r1s.png", "R2": "r2.png", "R3": "r3.png"}
+# Display state -> Rivian picture, following the Rivian app. "Parked" is the default.
+VIEWS = {CHARGING: "side-charging", PLUGGED_IN: "side-charging", DRIVING: "in-use"}
 DOORS = ("FL", "FR", "RL", "RR")
 TIRE_ORDER = ("fl", "fr", "rl", "rr")
 
@@ -44,6 +48,7 @@ class Context:
     stale_after: timedelta
     mileage: Mileage | None = None
     daily_miles: dict[date, float] = field(default_factory=dict)
+    usage: Usage | None = None
     parked: Parked | None = None
     geo: Geo | None = None
     map_url: str | None = None
@@ -58,19 +63,24 @@ def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
 
     state = display_state(snap)
     efficiency = miles_per_kwh(snap)
-    image = IMAGES.get((snap.model or "").upper())
+    measured = ctx.usage.mi_per_kwh() if ctx.usage else None
+    view = VIEWS.get(state, "three-quarter")
+    photo = IMAGES.get((snap.model or "").upper())
     payload.update(
         state=state,
         name=snap.name,
         subtitle=" · ".join(str(part) for part in (snap.model, ctx.vehicle.trim, snap.year) if part),
-        image_url=f"{ctx.image_base_url}/{image}" if image else None,
+        image_url=snap.images.get(view) or (f"{ctx.image_base_url}/{photo}" if photo else None),
+        image_view=view if view in snap.images else None,  # tells the template how to crop Rivian's picture
         soc=snap.soc_pct,
         range_mi=snap.range_mi,
         charge_limit=snap.charge_limit_pct,
         range_at_limit_mi=range_at(snap.range_mi, snap.soc_pct, snap.charge_limit_pct),
         range_at_100_mi=range_at(snap.range_mi, snap.soc_pct, 100),
         energy_kwh=round(snap.soc_pct / 100 * snap.pack_kwh) if snap.soc_pct is not None and snap.pack_kwh else None,
-        mi_per_kwh=round(efficiency, 1) if efficiency else None,
+        mi_per_kwh=round(measured or efficiency, 1) if measured or efficiency else None,
+        measured=True if measured else None,  # mi_per_kwh comes from real driving, not Rivian's range estimate
+        asleep=snap.power_state.lower() == "sleep" if snap.power_state and state != DRIVING else None,
     )
 
     if state == CHARGING:
@@ -96,8 +106,16 @@ def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
 
     payload["place"] = snap.place_name or (ctx.geo.place if ctx.geo else None)
     payload["city"] = ctx.geo.city if ctx.geo else None
-    if ctx.parked and state != DRIVING:
-        payload["parked"] = format_duration(ctx.now - ctx.parked.since)
+    since = ctx.usage.still_since if ctx.usage else ctx.parked.since if ctx.parked else None
+    if since and state != DRIVING:
+        payload["parked"] = format_duration(ctx.now - since)
+        if ctx.usage and (idle := ctx.usage.idle_loss()):
+            payload["idle_loss"] = f"−{idle[0]:.1f}% in {format_duration(idle[1])}"
+    if ctx.usage and ctx.usage.drive_mi and ctx.usage.drive_end and state != DRIVING:
+        payload["last_drive"] = {
+            "mi": max(1, round(ctx.usage.drive_mi)),
+            "at": _when(ctx.usage.drive_end, ctx.now, ctx.tz),
+        }
     payload["map_url"] = ctx.map_url
 
     payload["cabin_f"] = snap.cabin_f
@@ -118,6 +136,15 @@ def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
         payload["updated"] = format_clock(ctx.fetched_at, ctx.tz)
         payload["stale"] = (ctx.now - ctx.fetched_at > ctx.stale_after) or None
     return _drop_empty(payload)
+
+
+def _when(moment: datetime, now: datetime, tz: ZoneInfo) -> str:
+    """The time, with the weekday or date when it wasn't today."""
+    day, clock = local_date(moment, tz), format_clock(moment, tz)
+    age = (local_date(now, tz) - day).days
+    if age == 0:
+        return clock
+    return f"{day:%a} {clock}" if age < WEEK else f"{day:%b} {day.day}"
 
 
 def _week(daily: dict[date, float], today_mi: int | None, today: date) -> dict[str, Any] | None:

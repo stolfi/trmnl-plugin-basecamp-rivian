@@ -30,6 +30,7 @@ def redact(raw: RawVehicleData) -> dict[str, Any]:
     gnss = (data["parallax"].get("dynamics.vehicle.gnss") or {}).get("gnssLocation")
     if gnss:
         gnss["latitude"], gnss["longitude"] = REDACTED_COORDS
+    data["images"] = {}  # links to pictures of this particular car
     for key in ("activeDriverName", "gnssLocation"):
         if data["state"].get(key):
             data["state"][key] = None

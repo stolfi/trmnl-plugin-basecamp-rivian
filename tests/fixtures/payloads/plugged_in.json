@@ -11,6 +11,7 @@
   "range_at_100_mi": 310,
   "energy_kwh": 64,
   "mi_per_kwh": 3.4,
+  "asleep": true,
   "today_mi": 12,
   "yesterday_mi": 12,
   "place": "Home",

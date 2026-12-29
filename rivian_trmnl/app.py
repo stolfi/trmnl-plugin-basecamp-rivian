@@ -30,6 +30,7 @@ from .rivian_source import AuthError, RivianSource, SourceError
 from .snapshot import RawVehicleData, VehicleSnapshot, build_snapshot
 from .store import Store, VehicleRecord
 from .trmnl import Post, PushResult, aiohttp_post, push
+from .usage import track_usage
 
 log = logging.getLogger(__name__)
 
@@ -118,6 +119,8 @@ async def _update_record(record: VehicleRecord, raw: RawVehicleData, cfg: Config
     snap = build_snapshot(raw)
     prev, prev_fetched_at = record.snapshot, record.fetched_at
     prev_odometer = prev.odometer_mi if prev else None
+    if prev and not snap.images:
+        snap.images = prev.images
     comparable = snap.odometer_mi is not None and prev_odometer is not None
     unmoved = comparable and snap.odometer_mi == prev_odometer
     if unmoved:
@@ -130,6 +133,8 @@ async def _update_record(record: VehicleRecord, raw: RawVehicleData, cfg: Config
         recent = prev_fetched_at is not None and now - prev_fetched_at <= timedelta(minutes=cfg.stale_threshold_minutes)
         unbroken = unmoved or recent
         today = local_date(now, cfg.timezone)
+        max_gap = timedelta(minutes=cfg.stale_threshold_minutes)
+        record.usage = track_usage(record.usage, snap, now, today, max_gap)
         record.daily_miles = record_days(
             record.daily_miles, record.mileage, snap.odometer_mi, today, unbroken=unbroken
         )
@@ -167,6 +172,7 @@ def _payload_for(
         stale_after=timedelta(minutes=cfg.stale_threshold_minutes),
         mileage=record.mileage,
         daily_miles=record.daily_miles,
+        usage=record.usage,
         parked=record.parked,
         geo=record.geo,
         map_url=map_url,

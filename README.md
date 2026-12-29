@@ -10,7 +10,7 @@ A small service on your own machine reads Rivian's (unofficial) cloud API every 
 
 You need Docker, a TRMNL account, and (optionally) a free [Mapbox](https://account.mapbox.com) token for the address, city and map.
 
-1. **Host the car photos.** TRMNL's servers load the photo by URL, so `images/` must be reachable on the public internet. The simplest way is a public GitHub repository: use `https://raw.githubusercontent.com/<user>/<repo>/main/images` as `image_base_url`.
+1. **Host the fallback car photos.** The display uses Rivian's pictures of your own car, changing between parked, charging and driving. When Rivian has none, it shows a photo from `images/`. TRMNL's servers load the photo by URL, so `images/` must be reachable on the public internet. The simplest way is a public GitHub repository: use `https://raw.githubusercontent.com/<user>/<repo>/main/images` as `image_base_url`.
 
 2. **Configure.**
    ```bash
