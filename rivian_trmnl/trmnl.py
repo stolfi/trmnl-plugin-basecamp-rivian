@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from enum import Enum
@@ -64,6 +65,19 @@ async def push(
     return PushResult.FAILED
 
 
+def _rejection_reason(body: str, url: str) -> str:
+    """TRMNL's explanation on one short line, with the webhook's secret id removed."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        data = None
+    text = str(data["message"]) if isinstance(data, dict) and data.get("message") else body
+    secret = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]
+    if secret:
+        text = text.replace(secret, "…")
+    return " ".join(text.split())[:300]
+
+
 def aiohttp_post(session: aiohttp.ClientSession) -> Post:
     async def post(url: str, body: bytes) -> int:
         async with session.post(
@@ -72,6 +86,11 @@ def aiohttp_post(session: aiohttp.ClientSession) -> Post:
             headers={"Content-Type": "application/json"},
             timeout=aiohttp.ClientTimeout(total=20),
         ) as response:
+            if 400 <= response.status < 500:
+                # TRMNL explains rejections in the body. It is untrusted text, so clean it before logging.
+                reason = _rejection_reason(await response.text(errors="replace"), url)
+                if reason:
+                    log.warning("TRMNL said: %s", reason)
             return response.status
 
     return post
