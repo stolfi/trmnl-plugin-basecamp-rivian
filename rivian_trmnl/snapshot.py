@@ -10,9 +10,9 @@ KM_TO_MI = 0.621371
 METRES_PER_MILE = 1609.344
 BAR_TO_PSI = 14.5038
 
-# Provisional: plugConnectionStatus was 1 while plugged in during the spike.
-# Confirmed or corrected from a real capture in the live-verification task.
-PLUG_CONNECTED = 1
+# plugConnectionStatus values seen on an R2 that was plugged in: 1 (Sep 2026) and 2 (Dec 2026, charge complete,
+# asleep). Rivian does not document the enum, and the unplugged value has not been observed yet.
+PLUG_CONNECTED = {1, 2}
 
 # geoLocation values that mean "not at a saved place". Provisional.
 NO_PLACE_VALUES = {"", "UNKNOWN", "NONE", "NULL"}
@@ -116,7 +116,7 @@ def build_snapshot(raw: RawVehicleData) -> VehicleSnapshot:
         _num(_value(st, "vehicleMileage")),
     )
     cabin_c = _num(_d(px.get("comfort.cabin.cabin_temperatures")).get("cabinClimateInteriorTemperature"))
-    plug = charging.get("plugConnectionStatus")
+    plug = _int(charging.get("plugConnectionStatus"))
     time_to_full = _first(_num(estimate.get("timeToEndOfCharge")), _num(_value(st, "timeToEndOfCharge")))
     place = _value(st, "geoLocation")
 
@@ -131,7 +131,7 @@ def build_snapshot(raw: RawVehicleData) -> VehicleSnapshot:
         pack_kwh=_num(battery.get("packEnergyKwh")),
         odometer_mi=round(odometer_m / METRES_PER_MILE, 1) if odometer_m is not None else None,
         charger_state=_str(_value(st, "chargerState")),
-        plugged_in=(plug == PLUG_CONNECTED) if plug is not None else None,
+        plugged_in=(plug in PLUG_CONNECTED) if plug is not None else None,
         charging_display_status=_int(charging.get("displayStatus")),
         charge_power_kw=_num(breakdown.get("power")),
         energy_added_kwh=_num(breakdown.get("totalChargedEnergy")),

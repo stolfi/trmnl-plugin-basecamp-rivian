@@ -38,34 +38,47 @@ def display_state(snap: VehicleSnapshot) -> str:
 
 @dataclass(frozen=True)
 class Mileage:
-    """Odometer reading at the start of `day` (local), plus yesterday's total if known."""
+    """Odometer reading at the start of `day` (local), plus yesterday's total if known.
+
+    `complete` is False when driving earlier that day may have been missed, so its total is unknown.
+    """
 
     day: date
     baseline_mi: float
     yesterday_mi: float | None = None
+    complete: bool = True
 
     def today_mi(self, odometer_mi: float) -> float:
         return max(0.0, odometer_mi - self.baseline_mi)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"day": self.day.isoformat(), "baseline_mi": self.baseline_mi, "yesterday_mi": self.yesterday_mi}
+        return {
+            "day": self.day.isoformat(),
+            "baseline_mi": self.baseline_mi,
+            "yesterday_mi": self.yesterday_mi,
+            "complete": self.complete,
+        }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Mileage:
-        return cls(date.fromisoformat(data["day"]), data["baseline_mi"], data.get("yesterday_mi"))
+        return cls(date.fromisoformat(data["day"]), data["baseline_mi"], data.get("yesterday_mi"), data.get("complete") is True)
 
 
-def roll_mileage(prev: Mileage | None, odometer_mi: float, today: date) -> Mileage:
-    """Advance the miles-today baseline. The first reading of a new local day becomes its baseline."""
+def roll_mileage(prev: Mileage | None, odometer_mi: float, today: date, *, unbroken: bool = True) -> Mileage:
+    """Advance the miles-today baseline. The first reading of a new local day becomes its baseline.
+
+    `unbroken` means no driving can have been missed since the previous reading.
+    """
     if prev is None or prev.day > today:
-        return Mileage(today, odometer_mi)
+        return Mileage(today, odometer_mi, complete=False)
     if prev.day == today:
         if odometer_mi < prev.baseline_mi:  # odometer cannot go backwards; rebase on bad data
-            return Mileage(today, odometer_mi, prev.yesterday_mi)
+            return Mileage(today, odometer_mi, prev.yesterday_mi, prev.complete)
         return prev
     if prev.day == today - timedelta(days=1):
-        return Mileage(today, odometer_mi, max(0.0, odometer_mi - prev.baseline_mi))
-    return Mileage(today, odometer_mi)  # gap of 2+ days: yesterday's total is unknown
+        yesterday = max(0.0, odometer_mi - prev.baseline_mi) if prev.complete and unbroken else None
+        return Mileage(today, odometer_mi, yesterday, unbroken)
+    return Mileage(today, odometer_mi, complete=unbroken)  # gap of 2+ days: yesterday's total is unknown
 
 
 def local_date(moment: datetime, tz: tzinfo) -> date:

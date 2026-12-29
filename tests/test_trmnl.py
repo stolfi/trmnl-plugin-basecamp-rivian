@@ -91,3 +91,14 @@ def test_redact_url_hides_the_credential_even_with_a_trailing_slash_or_query(suf
 
 def test_redact_url_with_a_single_path_segment():
     assert redact_url("https://example.com/abcdefgh") == "https://example.com/…efgh"
+
+
+def test_rejection_reason_prefers_message_and_hides_the_webhook_id():
+    from rivian_trmnl.trmnl import _rejection_reason
+
+    secret = URL.rsplit("/", 1)[-1]
+    body = '{"status": 422, "message": "bad strategy\\nfor ' + secret + '"}'
+    assert _rejection_reason(body, URL + "/") == "bad strategy for …"
+    assert _rejection_reason("<h1>nope</h1>", URL) == "<h1>nope</h1>"
+    assert _rejection_reason("", URL) == ""
+    assert len(_rejection_reason("x" * 5000, URL)) == 300

@@ -135,7 +135,7 @@ The spike ran while the car was plugged in but not charging (at its 70% limit), 
 - `data/state.json` stores, per vehicle, `{date, odometer_at_midnight_mi, yesterday_mi}`.
 - On the first poll of a new local date (per `timezone`), the previous day's total is saved as `yesterday_mi` and the baseline resets to the current odometer.
 - `miles_today = odometer_mi − odometer_at_midnight_mi`, floored at 0.
-- If the service was down across midnight, the first poll of the day becomes the baseline, so miles driven before that poll are not counted. That is acceptable.
+- If the service was down across midnight, the first poll of the day becomes the baseline, so miles driven before that poll are not counted. Unless the odometer shows the car did not move during the gap, that day's total is unknown and shows as "—". The same applies to the day the service is first started.
 
 ### Location
 

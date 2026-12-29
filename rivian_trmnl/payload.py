@@ -17,6 +17,7 @@ from .derive import (
     format_clock,
     format_duration,
     format_miles,
+    local_date,
     miles_per_kwh,
     range_at,
 )
@@ -78,8 +79,10 @@ def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
             ),
         }
 
-    if ctx.mileage and snap.odometer_mi is not None:
-        payload["today_mi"] = round(ctx.mileage.today_mi(snap.odometer_mi))
+    # Leave the miles out (shown as a dash) rather than show another day's total or a partial one.
+    if ctx.mileage and snap.odometer_mi is not None and ctx.mileage.day == local_date(ctx.now, ctx.tz):
+        if ctx.mileage.complete:
+            payload["today_mi"] = round(ctx.mileage.today_mi(snap.odometer_mi))
         if ctx.mileage.yesterday_mi is not None:
             payload["yesterday_mi"] = round(ctx.mileage.yesterday_mi)
 
