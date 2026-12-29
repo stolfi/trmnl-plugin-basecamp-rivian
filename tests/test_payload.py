@@ -127,9 +127,11 @@ def test_worst_case_payload_fits_the_size_budget():
         closures=dict.fromkeys(CLOSURE_NAMES.values(), True),
         tire_status={"fl": "Warning", "fr": "Warning", "rl": "Warning", "rr": "Warning"},
         odometer_mi=999_999.0,
+        update_version="2026.50.0",
     )
     ctx = context(
         vehicle=VehicleConfig("V", "https://x", trim="QUAD-MOTOR PERFORMANCE"),
+        daily_miles={date(2026, 9, 30) - timedelta(days=n): 1234.0 for n in range(1, 7)},
         image_base_url="https://raw.githubusercontent.com/some-long-user-name/some-long-repository-name/main/images",
         geo=Geo(35.5951, -82.5515, "12345 Extremely Long Street Name Boulevard Northwest", "Winston-Salem, NC"),
         map_url="https://api.mapbox.com/styles/v1/mapbox/light-v11/static/pin-s+000000(-82.55150,35.59510)/"
@@ -187,3 +189,27 @@ def test_closures_rivian_did_not_report_are_left_out():
     payload = build_payload(replace(snapshot_from_fixture(), closures={"Frunk": False}), context())
     assert payload["closures"] == {"frunk": "Closed"}
     assert "closures" not in build_payload(replace(snapshot_from_fixture(), closures={}), context())
+
+
+def test_week_chart_marks_unknown_days_and_totals_only_full_weeks():
+    today = date(2026, 9, 30)  # a Wednesday; context() gives 12 mi so far today
+    daily = {today - timedelta(days=n): float(n * 10) for n in range(1, 7)}
+
+    full = build_payload(snapshot_from_fixture(), context(daily_miles=daily))["week"]
+    assert [d["d"] for d in full["days"]] == list("TFSSMTW")
+    assert full["days"][0] == {"d": "T", "mi": 60, "h": 100} and full["days"][-1]["mi"] == 12
+    assert full["total"] == 222
+
+    del daily[today - timedelta(days=3)]
+    gap = build_payload(snapshot_from_fixture(), context(daily_miles=daily))["week"]
+    assert gap["days"][3] == {"d": "S"} and "total" not in gap
+
+
+def test_no_week_chart_until_a_day_is_finished():
+    assert "week" not in build_payload(snapshot_from_fixture(), context())
+
+
+def test_a_week_without_driving_does_not_divide_by_zero():
+    daily = {date(2026, 9, 29): 0.0}
+    week = build_payload(snapshot_from_fixture(), context(daily_miles=daily, mileage=None))["week"]
+    assert week["days"][5] == {"d": "T", "mi": 0, "h": 0}

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -12,6 +12,7 @@ from .config import VehicleConfig
 from .derive import (
     CHARGING,
     DRIVING,
+    WEEK,
     Mileage,
     display_state,
     format_clock,
@@ -42,6 +43,7 @@ class Context:
     fetched_at: datetime | None
     stale_after: timedelta
     mileage: Mileage | None = None
+    daily_miles: dict[date, float] = field(default_factory=dict)
     parked: Parked | None = None
     geo: Geo | None = None
     map_url: str | None = None
@@ -89,6 +91,9 @@ def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
         if ctx.mileage.yesterday_mi is not None:
             payload["yesterday_mi"] = round(ctx.mileage.yesterday_mi)
 
+    payload["week"] = _week(ctx.daily_miles, payload.get("today_mi"), local_date(ctx.now, ctx.tz))
+    payload["update"] = snap.update_version
+
     payload["place"] = snap.place_name or (ctx.geo.place if ctx.geo else None)
     payload["city"] = ctx.geo.city if ctx.geo else None
     if ctx.parked and state != DRIVING:
@@ -113,6 +118,23 @@ def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
         payload["updated"] = format_clock(ctx.fetched_at, ctx.tz)
         payload["stale"] = (ctx.now - ctx.fetched_at > ctx.stale_after) or None
     return _drop_empty(payload)
+
+
+def _week(daily: dict[date, float], today_mi: int | None, today: date) -> dict[str, Any] | None:
+    """The last 7 days, oldest first, for a bar chart. A day with unknown miles has no "mi"."""
+    days = [today - timedelta(days=n) for n in range(WEEK - 1, -1, -1)]
+    miles = [round(daily[d]) if d in daily else None for d in days[:-1]] + [today_mi]
+    known = [m for m in miles if m is not None]
+    if not any(m is not None for m in miles[:-1]):
+        return None  # nothing but today: no chart yet
+    top = max(known) or 1
+    return {
+        "days": [
+            {"d": d.strftime("%a")[0]} | ({} if m is None else {"mi": m, "h": round(100 * m / top)})
+            for d, m in zip(days, miles, strict=True)
+        ],
+        "total": sum(known) if len(known) == WEEK else None,
+    }
 
 
 def _closures(is_open: dict[str, bool]) -> dict[str, Any] | None:

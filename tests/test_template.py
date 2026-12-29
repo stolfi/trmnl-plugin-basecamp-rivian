@@ -131,3 +131,19 @@ def test_battery_details_fill_the_space_when_not_charging():
     out = text_of(render_markup(fixture("plugged_in")))
     assert "310 mi at 100% · 64 kWh left · 3.4 mi/kWh" in out
     assert "kWh left" not in render_markup(fixture("charging"))
+
+
+WEEK = {"days": [{"d": "T"}] + [{"d": "F", "mi": 0, "h": 0}] * 5 + [{"d": "W", "mi": 23, "h": 100}]}
+
+
+def test_week_chart_appears_once_with_or_without_a_map():
+    for extra in ({}, {"map_url": "https://example.com/m.png"}):
+        out = render_markup({"v": 1, "week": WEEK} | extra)
+        assert out.count('class="rv-week"') == 1
+        assert "<span>—</span>" in out and "<span>0</span>" in out and 'style="height: 100%"' in out
+    assert 'class="rv-week"' not in render_markup({"v": 1})
+
+
+def test_software_update_note():
+    assert "Software update 2026.50.0 available" in render_markup({"v": 1, "update": "2026.50.0"})
+    assert "Software update" not in render_markup({"v": 1})

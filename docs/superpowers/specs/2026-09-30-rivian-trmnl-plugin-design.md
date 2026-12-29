@@ -117,6 +117,7 @@ All values below were observed on the spike R2 unless marked **unverified**.
 | `unlocked_closures` | same | — | list of names, for display when unlocked |
 | `cabin_f` | Parallax `comfort.cabin.cabin_temperatures.cabinClimateInteriorTemperature` | °C | × 9/5 + 32, round |
 | `preconditioning` | Parallax `comfort.cabin.cabin_preconditioning_status` | `off`/… | — |
+| `update_version` | `getOTAUpdateDetails` available version | — | shown only when it differs from the installed one |
 | `closures` | Parallax `body.closures.states` | `open`/`closed` | short name → open? (windows are not reported on the R2) |
 | `tires_psi` (fl, fr, rl, rr) | Parallax `dynamics.tires.state` | bar | × 14.5038, round |
 | `tires_status` (fl, fr, rl, rr) | same | `OK`/`Warning` | — |

@@ -16,6 +16,7 @@ from rivian_trmnl.derive import (
     local_date,
     miles_per_kwh,
     range_at,
+    record_days,
     roll_mileage,
 )
 from rivian_trmnl.snapshot import VehicleSnapshot
@@ -168,3 +169,22 @@ def test_a_partly_seen_day_gives_no_yesterday_total():
 
 def test_mileage_saved_by_an_older_version_is_not_trusted_as_a_full_day():
     assert Mileage.from_dict({"day": "2026-12-28", "baseline_mi": 1.0}).complete is False
+
+
+def test_finished_days_are_recorded_and_old_ones_dropped():
+    history = {D - timedelta(days=6): 9.0, D - timedelta(days=5): 4.0}
+
+    out = record_days(history, Mileage(D, 1000.0), 1012.0, D + timedelta(days=1), unbroken=True)
+
+    assert out == {D - timedelta(days=5): 4.0, D: 12.0}
+
+
+def test_days_the_car_sat_through_an_outage_count_as_zero():
+    out = record_days({}, Mileage(D, 1000.0), 1005.0, D + timedelta(days=3), unbroken=True)
+
+    assert out == {D: 5.0, D + timedelta(days=1): 0.0, D + timedelta(days=2): 0.0}
+
+
+def test_days_with_possibly_missed_driving_are_not_recorded():
+    assert record_days({}, Mileage(D, 1000.0), 1012.0, D + timedelta(days=1), unbroken=False) == {}
+    assert record_days({}, Mileage(D, 1000.0, complete=False), 1012.0, D + timedelta(days=1), unbroken=True) == {}

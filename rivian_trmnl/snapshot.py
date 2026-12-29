@@ -55,6 +55,7 @@ class RawVehicleData:
     vehicle: dict[str, Any]  # user-info vehicles[] entry: id, vin, name, vehicle{model, modelYear}
     state: dict[str, Any] = field(default_factory=dict)  # vehicleState: field -> {timeStamp, value} | None
     parallax: dict[str, dict[str, Any]] = field(default_factory=dict)  # topic -> decoded fields
+    ota: dict[str, str] = field(default_factory=dict)  # software versions: current, available
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> RawVehicleData:
@@ -62,6 +63,7 @@ class RawVehicleData:
             vehicle=data["vehicle"],
             state=data.get("state") or {},
             parallax=data.get("parallax") or {},
+            ota=data.get("ota") or {},
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -98,6 +100,7 @@ class VehicleSnapshot:
     power_state: str | None = None
     gear: str | None = None
     online: bool | None = None
+    update_version: str | None = None  # software update waiting to be installed
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -135,6 +138,8 @@ def build_snapshot(raw: RawVehicleData) -> VehicleSnapshot:
     plug = _int(charging.get("plugConnectionStatus"))
     time_to_full = _first(_num(estimate.get("timeToEndOfCharge")), _num(_value(st, "timeToEndOfCharge")))
     place = _value(st, "geoLocation")
+    ota = _d(raw.ota)
+    available = _str(ota.get("available"))
 
     return VehicleSnapshot(
         vin=str(_d(raw.vehicle).get("vin", "")),
@@ -177,6 +182,7 @@ def build_snapshot(raw: RawVehicleData) -> VehicleSnapshot:
         power_state=_str(_d(px.get("vehicle.power.state")).get("powerState")),
         gear=_str(_value(st, "gearStatus")),
         online=cloud.get("isOnline") if isinstance(cloud.get("isOnline"), bool) else None,
+        update_version=available if available != ota.get("current") else None,
     )
 
 

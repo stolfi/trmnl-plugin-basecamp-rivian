@@ -8,6 +8,8 @@ from typing import Any
 
 from .snapshot import VehicleSnapshot
 
+WEEK = 7  # days in the miles chart, today included
+
 DRIVING = "driving"
 CHARGING = "charging"
 PLUGGED_IN = "plugged_in"
@@ -79,6 +81,20 @@ def roll_mileage(prev: Mileage | None, odometer_mi: float, today: date, *, unbro
         yesterday = max(0.0, odometer_mi - prev.baseline_mi) if prev.complete and unbroken else None
         return Mileage(today, odometer_mi, yesterday, unbroken)
     return Mileage(today, odometer_mi, complete=unbroken)  # gap of 2+ days: yesterday's total is unknown
+
+
+def record_days(
+    history: dict[date, float], prev: Mileage | None, odometer_mi: float, today: date, *, unbroken: bool
+) -> dict[date, float]:
+    """Add the totals of days that ended since `prev`. Days that may have missed driving stay out (unknown)."""
+    history = dict(history)
+    if prev is not None and prev.day < today and unbroken:
+        if prev.complete:
+            history[prev.day] = prev.today_mi(odometer_mi)
+        # `unbroken` over whole skipped days means the odometer never changed.
+        for n in range(1, (today - prev.day).days):
+            history[prev.day + timedelta(days=n)] = 0.0
+    return {day: miles for day, miles in history.items() if today - timedelta(days=WEEK - 1) <= day < today}
 
 
 def local_date(moment: datetime, tz: tzinfo) -> date:

@@ -15,7 +15,7 @@ from typing import Any, Protocol
 import aiohttp
 
 from .config import Config, VehicleConfig
-from .derive import local_date, roll_mileage
+from .derive import local_date, record_days, roll_mileage
 from .location import (
     FetchJson,
     GeocodeError,
@@ -128,9 +128,12 @@ async def _update_record(record: VehicleRecord, raw: RawVehicleData, cfg: Config
     record.fetched_at = now
     if snap.odometer_mi is not None:
         recent = prev_fetched_at is not None and now - prev_fetched_at <= timedelta(minutes=cfg.stale_threshold_minutes)
-        record.mileage = roll_mileage(
-            record.mileage, snap.odometer_mi, local_date(now, cfg.timezone), unbroken=unmoved or recent
+        unbroken = unmoved or recent
+        today = local_date(now, cfg.timezone)
+        record.daily_miles = record_days(
+            record.daily_miles, record.mileage, snap.odometer_mi, today, unbroken=unbroken
         )
+        record.mileage = roll_mileage(record.mileage, snap.odometer_mi, today, unbroken=unbroken)
     if snap.lat is not None and snap.lng is not None:
         record.parked = track_parked(record.parked, snap.lat, snap.lng, now)
         if cfg.mapbox_token and needs_geocode(record.geo, snap.lat, snap.lng):
@@ -163,6 +166,7 @@ def _payload_for(
         fetched_at=record.fetched_at,
         stale_after=timedelta(minutes=cfg.stale_threshold_minutes),
         mileage=record.mileage,
+        daily_miles=record.daily_miles,
         parked=record.parked,
         geo=record.geo,
         map_url=map_url,

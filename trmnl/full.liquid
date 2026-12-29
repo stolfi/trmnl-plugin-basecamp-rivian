@@ -14,6 +14,8 @@
   .rv-name--l { font-size: 25px; }
   .rv-sub { margin-top: 4px; font-size: 13px; font-weight: 600; letter-spacing: 2px; text-transform: uppercase; color: var(--mid); }
 
+  .rv-update { align-self: flex-start; margin-top: 8px; padding: 2px 8px; border: 2px solid #000; font-size: 13px; font-weight: 700; }
+
   .rv-charge { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
   .rv-badge { align-self: flex-start; padding: 2px 12px; border: 2px solid #000; border-radius: 999px;
               font-size: 14px; font-weight: 700; letter-spacing: 2px; }
@@ -57,6 +59,7 @@
   :is(.screen--v2, .screen--lg) .rv-name--m { font-size: 45px; }
   :is(.screen--v2, .screen--lg) .rv-name--l { font-size: 34px; }
   :is(.screen--v2, .screen--lg) .rv-sub { font-size: 16px; }
+  :is(.screen--v2, .screen--lg) .rv-update { font-size: 16px; }
   :is(.screen--v2, .screen--lg) .rv-badge { font-size: 18px; }
   :is(.screen--v2, .screen--lg) .rv-soc { font-size: 184px; }
   :is(.screen--v2, .screen--lg) .rv-soc--full { font-size: 136px; }
@@ -78,6 +81,13 @@
   .rv-doors { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .rv-doors b { display: inline-block; margin-top: 4px; font-size: 22px; font-weight: 800; white-space: nowrap; }
   .rv-doors .rv-open { padding: 0 8px; background: #000; color: #fff; }
+  .rv-week { display: flex; gap: 8px; margin-top: 4px; }
+  .rv-week div { flex: 1; height: 78px; display: grid; grid-template-rows: 16px 46px 16px; text-align: center;
+                 font-size: 13px; font-weight: 700; line-height: 16px; color: var(--mid); }
+  .rv-week i { align-self: end; min-height: 2px; background: var(--mid); }
+  .rv-week em { font-style: normal; }
+  .rv-week .rv-now { color: #000; }
+  .rv-week .rv-now i { background: #000; }
   .rv-psi { display: flex; justify-content: space-between; font-size: 36px; font-weight: 800; }
 </style>
 
@@ -91,6 +101,7 @@
       {% assign name_length = name | size %}
       <div class="rv-name{% if name_length > 16 %} rv-name--l{% elsif name_length > 12 %} rv-name--m{% endif %}">{{ name | default: "Rivian" }}</div>
       {% if subtitle %}<div class="rv-sub">{{ subtitle }}</div>{% endif %}
+      {% if update %}<div class="rv-update">Software update {{ update }} available</div>{% endif %}
     </div>
 
     <div class="rv-charge">
@@ -144,6 +155,16 @@
     </div>
   </div>
 
+{% capture week_chart %}
+  {% if week %}
+    <div class="rv-tires4 rv-x">
+      <div class="rv-label">Last 7 days{% if week.total %} · {{ week.total }} mi{% endif %}</div>
+      <div class="rv-week">
+        {% for day in week.days %}<div{% if forloop.last %} class="rv-now"{% endif %}><span>{{ day.mi | default: "—" }}</span><i style="height: {{ day.h | default: 0 }}%"></i><em>{{ day.d }}</em></div>{% endfor %}
+      </div>
+    </div>
+  {% endif %}
+{% endcapture %}
   <div class="rv-panels">
     <div class="rv-panel">
       <div class="rv-label">Today</div>
@@ -159,6 +180,7 @@
           </div>
         </div>
       {% endif %}
+      {% if map_url %}{{ week_chart }}{% endif %}
     </div>
 
     <div class="rv-panel">
@@ -166,7 +188,7 @@
       <div class="rv-big">{{ place | default: "—" }}</div>
       {% if city %}<div class="rv-small">{{ city }}</div>{% endif %}
       {% if parked %}<div class="rv-small">Parked {{ parked }}</div>{% endif %}
-      {% if map_url %}<img class="rv-map rv-x" src="{{ map_url }}" alt="">{% endif %}
+      {% if map_url %}<img class="rv-map rv-x" src="{{ map_url }}" alt="">{% else %}{{ week_chart }}{% endif %}
     </div>
 
     <div class="rv-panel">
