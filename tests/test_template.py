@@ -118,3 +118,16 @@ def test_footer_text_never_wraps():
 )
 def test_longer_names_get_smaller_text_instead_of_being_clipped(name, classes):
     assert f'<div class="{classes}">{name}</div>' in render_markup({"v": 1, "name": name})
+
+
+def test_open_closures_stand_out():
+    out = render_markup(fixture("parked_stale"))
+    assert "Open: FL, Trunk" in out
+    assert '<b class="rv-open">FL</b>' in out and '<b class="rv-open">Open</b>' in out
+    assert "rv-open\">" not in render_markup(fixture("plugged_in"))
+
+
+def test_battery_details_fill_the_space_when_not_charging():
+    out = text_of(render_markup(fixture("plugged_in")))
+    assert "310 mi at 100% · 64 kWh left · 3.4 mi/kWh" in out
+    assert "kWh left" not in render_markup(fixture("charging"))

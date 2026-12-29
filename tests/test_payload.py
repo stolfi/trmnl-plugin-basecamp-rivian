@@ -10,7 +10,7 @@ from rivian_trmnl.config import VehicleConfig
 from rivian_trmnl.derive import Mileage
 from rivian_trmnl.location import Geo, Parked
 from rivian_trmnl.payload import MAX_PAYLOAD_BYTES, Context, build_payload, encode
-from rivian_trmnl.snapshot import LOCK_NAMES, RawVehicleData, VehicleSnapshot, build_snapshot
+from rivian_trmnl.snapshot import CLOSURE_NAMES, LOCK_NAMES, RawVehicleData, VehicleSnapshot, build_snapshot
 
 FIXTURES = Path(__file__).parent / "fixtures"
 NOW = datetime(2026, 9, 30, 23, 5, tzinfo=UTC)
@@ -124,6 +124,7 @@ def test_worst_case_payload_fits_the_size_budget():
         time_to_full_min=600,
         locked=False,
         unlocked=list(LOCK_NAMES.values()),
+        closures=dict.fromkeys(CLOSURE_NAMES.values(), True),
         tire_status={"fl": "Warning", "fr": "Warning", "rl": "Warning", "rr": "Warning"},
         odometer_mi=999_999.0,
     )
@@ -163,3 +164,26 @@ def test_many_unlocked_closures_are_summarized_so_the_footer_fits():
 
     assert many["unlocked"] == "6 closures"
     assert two["unlocked"] == "Front left door, Front right door"
+
+
+def test_open_closures_are_named_and_many_are_summarized():
+    base = dict.fromkeys(("FL", "FR", "RL", "RR", "Frunk", "Trunk"), False)
+
+    def closures(**opened):
+        return build_payload(replace(snapshot_from_fixture(), closures=base | opened), context())["closures"]
+
+    assert closures(FL=True, Trunk=True) == {
+        "doors": "FL",
+        "frunk": "Closed",
+        "trunk": "Open",
+        "open": "FL, Trunk",
+    }
+    many = closures(FL=True, FR=True, RL=True)
+    assert (many["doors"], many["open"]) == ("3 open", "FL, FR, RL")
+    assert closures(FL=True, FR=True, RL=True, RR=True, Frunk=True)["open"] == "5 closures"
+
+
+def test_closures_rivian_did_not_report_are_left_out():
+    payload = build_payload(replace(snapshot_from_fixture(), closures={"Frunk": False}), context())
+    assert payload["closures"] == {"frunk": "Closed"}
+    assert "closures" not in build_payload(replace(snapshot_from_fixture(), closures={}), context())

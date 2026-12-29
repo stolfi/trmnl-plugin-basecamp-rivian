@@ -33,6 +33,20 @@ LOCK_NAMES = {
     "closureSideBinRightLocked": "Right gear tunnel",
 }
 
+# Parallax closure keys -> short names, in display order. Rivian reports no window state for the R2.
+CLOSURE_NAMES = {
+    "doorFrontLeftClosed": "FL",
+    "doorFrontRightClosed": "FR",
+    "doorRearLeftClosed": "RL",
+    "doorRearRightClosed": "RR",
+    "closureFrunkClosed": "Frunk",
+    "closureLiftgateClosed": "Trunk",
+    "closureTailgateClosed": "Tailgate",
+    "closureTonneauClosed": "Tonneau",
+    "closureSideBinLeftClosed": "Left gear tunnel",
+    "closureSideBinRightClosed": "Right gear tunnel",
+}
+
 
 @dataclass
 class RawVehicleData:
@@ -73,6 +87,7 @@ class VehicleSnapshot:
     time_to_full_min: int | None = None
     locked: bool | None = None
     unlocked: list[str] = field(default_factory=list)
+    closures: dict[str, bool] = field(default_factory=dict)  # short name -> is it open?
     cabin_f: int | None = None
     preconditioning: str | None = None
     tire_psi: dict[str, int] = field(default_factory=dict)
@@ -105,6 +120,7 @@ def build_snapshot(raw: RawVehicleData) -> VehicleSnapshot:
     breakdown = _d(px.get("energy_edge_compute.graphs.charge_session_breakdown"))
     estimate = _d(px.get("charging.session.time_estimation"))
     locks = _d(px.get("body.locks.states"))
+    closures = _d(px.get("body.closures.states"))
     tires = _d(px.get("dynamics.tires.state"))
     gnss = _d(_d(px.get("dynamics.vehicle.gnss")).get("gnssLocation"))
     cloud = _d(st.get("cloudConnection"))
@@ -138,6 +154,9 @@ def build_snapshot(raw: RawVehicleData) -> VehicleSnapshot:
         time_to_full_min=_round(time_to_full) if time_to_full else None,
         locked=all(v == "locked" for v in locks.values()) if locks else None,
         unlocked=[LOCK_NAMES.get(k, k) for k in _lock_order(locks) if locks[k] != "locked"],
+        closures={
+            name: closures[key] == "open" for key, name in CLOSURE_NAMES.items() if closures.get(key) in ("open", "closed")
+        },
         cabin_f=_round(cabin_c * 9 / 5 + 32) if cabin_c is not None else None,
         preconditioning=_str(
             _d(px.get("comfort.cabin.cabin_preconditioning_status")).get("cabinPreconditioningStatus")

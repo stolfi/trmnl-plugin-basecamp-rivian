@@ -41,6 +41,7 @@ STATE_FIELDS = frozenset(
     }
 )
 PARALLAX_TOPICS = (
+    "body.closures.states",
     "body.locks.states",
     "charging.session.status",
     "charging.session.time_estimation",

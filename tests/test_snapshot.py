@@ -157,3 +157,10 @@ def test_both_observed_plug_values_read_as_plugged_in():
         raw = load_raw("r2_plugged_in")
         raw.parallax["charging.session.status"]["plugConnectionStatus"] = value
         assert build_snapshot(raw).plugged_in is expected
+
+
+def test_closures_ignore_unexpected_values():
+    raw = load_raw("r2_plugged_in")
+    raw.parallax["body.closures.states"] = {"doorFrontLeftClosed": "open", "closureFrunkClosed": "closed", "doorRearLeftClosed": 7}
+
+    assert build_snapshot(raw).closures == {"FL": True, "Frunk": False}

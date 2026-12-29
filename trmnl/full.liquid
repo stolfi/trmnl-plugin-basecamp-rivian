@@ -5,8 +5,8 @@
   .screen--1bit .rv { --mid: #000; }
 
   .rv-top { flex: 1 1 auto; min-height: 0; display: flex; gap: 18px; padding: 12px 16px 10px; }
-  .rv-car { width: 44%; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; }
-  .rv-car img { width: 100%; min-height: 0; flex: 1 1 auto; object-fit: contain; object-position: left bottom; }
+  .rv-car { width: 47%; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+  .rv-car img { width: 100%; min-height: 0; flex: 0 1 auto; object-fit: contain; object-position: left bottom; }
   .rv-name { font-size: 40px; font-weight: 800; line-height: 1.25; letter-spacing: -0.5px;
              flex-shrink: 0; overflow: hidden; overflow-wrap: anywhere;
              display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -20,8 +20,9 @@
   .rv-badge--fill { background: #000; color: #fff; }
   .rv-banner { align-self: flex-start; padding: 4px 10px; border: 3px solid #000; font-size: 18px; font-weight: 800; }
   .rv-hero { display: flex; align-items: flex-end; justify-content: space-between; margin-top: 6px; }
-  .rv-soc { font-size: 96px; font-weight: 800; line-height: 0.95; letter-spacing: -3px; }
+  .rv-soc { font-size: 112px; font-weight: 800; line-height: 0.95; letter-spacing: -3px; }
   .rv-soc small { font-size: 44px; letter-spacing: 0; }
+  .rv-soc--full { font-size: 88px; }
   .rv-range { text-align: right; }
   .rv-range b { font-size: 40px; font-weight: 800; }
   .rv-label { font-size: 12px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--mid); }
@@ -57,9 +58,10 @@
   :is(.screen--v2, .screen--lg) .rv-name--l { font-size: 34px; }
   :is(.screen--v2, .screen--lg) .rv-sub { font-size: 16px; }
   :is(.screen--v2, .screen--lg) .rv-badge { font-size: 18px; }
-  :is(.screen--v2, .screen--lg) .rv-soc { font-size: 150px; }
+  :is(.screen--v2, .screen--lg) .rv-soc { font-size: 184px; }
+  :is(.screen--v2, .screen--lg) .rv-soc--full { font-size: 136px; }
   :is(.screen--v2, .screen--lg) .rv-soc small { font-size: 64px; }
-  :is(.screen--v2, .screen--lg) .rv-range b { font-size: 56px; }
+  :is(.screen--v2, .screen--lg) .rv-range b { font-size: 60px; }
   :is(.screen--v2, .screen--lg) .rv-label { font-size: 15px; }
   :is(.screen--v2, .screen--lg) .rv-unit { font-size: 22px; }
   :is(.screen--v2, .screen--lg) .rv-bar { height: 42px; }
@@ -68,11 +70,14 @@
   :is(.screen--v2, .screen--lg) .rv-small { font-size: 16px; }
   :is(.screen--v2, .screen--lg) .rv-panel { padding: 14px 20px; }
   :is(.screen--v2, .screen--lg) .rv-foot { font-size: 17px; padding: 10px 20px; }
-  :is(.screen--v2, .screen--lg) .rv-chg-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+  :is(.screen--v2, .screen--lg) .rv-chg-grid { display: grid; grid-auto-flow: column; justify-content: space-between; gap: 8px;
                                                margin-top: 14px; padding: 10px 14px; border: 2px solid #000; }
   .rv-chg-grid b { font-size: 26px; font-weight: 800; }
   .rv-map { width: 100%; height: 110px; margin-top: 8px; object-fit: cover; border: 2px solid #000; }
   .rv-tires4 { margin-top: 12px; padding-top: 8px; border-top: var(--rule); }
+  .rv-doors { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .rv-doors b { display: inline-block; margin-top: 4px; font-size: 22px; font-weight: 800; white-space: nowrap; }
+  .rv-doors .rv-open { padding: 0 8px; background: #000; color: #fff; }
   .rv-psi { display: flex; justify-content: space-between; font-size: 36px; font-weight: 800; }
 </style>
 
@@ -101,7 +106,7 @@
       {% endif %}
 
       <div class="rv-hero">
-        <div class="rv-soc">{{ soc | default: "—" }}<small>%</small></div>
+        <div class="rv-soc{% if soc == 100 %} rv-soc--full{% endif %}">{{ soc | default: "—" }}<small>%</small></div>
         <div class="rv-range">
           <div class="rv-label">Est. range</div>
           <b>{{ range_mi | default: "—" }}</b> <span class="rv-unit">mi</span>
@@ -128,6 +133,13 @@
           <div><div class="rv-label">Full by</div><b>{{ charging.full_by | default: "—" }}</b></div>
           <div><div class="rv-label">At 100%</div><b>{{ range_at_100_mi | default: "—" }}</b> <span class="rv-unit">mi</span></div>
         </div>
+      {% elsif range_at_100_mi and energy_kwh and mi_per_kwh %}
+        <div class="rv-chg rv-og">{{ range_at_100_mi }} mi at 100% · {{ energy_kwh }} kWh left · {{ mi_per_kwh }} mi/kWh</div>
+        <div class="rv-chg-grid rv-x">
+          <div><div class="rv-label">At 100%</div><b>{{ range_at_100_mi }}</b> <span class="rv-unit">mi</span></div>
+          <div><div class="rv-label">Energy left</div><b>{{ energy_kwh }}</b> <span class="rv-unit">kWh</span></div>
+          <div><div class="rv-label">Efficiency</div><b>{{ mi_per_kwh }}</b> <span class="rv-unit">mi/kWh</span></div>
+        </div>
       {% endif %}
     </div>
   </div>
@@ -137,6 +149,16 @@
       <div class="rv-label">Today</div>
       <div class="rv-big">{{ today_mi | default: "—" }} <span class="rv-unit">mi</span></div>
       {% if yesterday_mi %}<div class="rv-small">Yesterday {{ yesterday_mi }} mi</div>{% endif %}
+      {% if closures %}
+        <div class="rv-small rv-og">{% if closures.ok %}Doors, frunk, trunk closed{% elsif closures.open %}Open: {{ closures.open }}{% endif %}</div>
+        <div class="rv-tires4 rv-x">
+          <div class="rv-doors">
+            <div><div class="rv-label">Doors</div><b{% if closures.doors and closures.doors != "Closed" %} class="rv-open"{% endif %}>{{ closures.doors | default: "—" }}</b></div>
+            <div><div class="rv-label">Frunk</div><b{% if closures.frunk == "Open" %} class="rv-open"{% endif %}>{{ closures.frunk | default: "—" }}</b></div>
+            <div><div class="rv-label">Trunk</div><b{% if closures.trunk == "Open" %} class="rv-open"{% endif %}>{{ closures.trunk | default: "—" }}</b></div>
+          </div>
+        </div>
+      {% endif %}
     </div>
 
     <div class="rv-panel">

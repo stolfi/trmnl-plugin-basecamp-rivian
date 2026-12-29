@@ -9,6 +9,8 @@
   "charge_limit": 70,
   "range_at_limit_mi": 217,
   "range_at_100_mi": 310,
+  "energy_kwh": 64,
+  "mi_per_kwh": 3.4,
   "today_mi": 12,
   "yesterday_mi": 12,
   "place": "Home",
@@ -26,6 +28,7 @@
     ],
     "ok": true
   },
+  "closures": {"doors": "Closed", "frunk": "Closed", "trunk": "Closed", "ok": true},
   "odometer": "382",
   "locked": true,
   "updated": "7:05 PM"
