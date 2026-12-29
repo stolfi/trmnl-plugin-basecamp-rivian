@@ -61,3 +61,7 @@ python3 -m venv .venv
 .venv/bin/python -m pytest
 .venv/bin/python -m rivian_trmnl preview --fixture charging   # open preview/charging-og.html
 ```
+
+## License
+
+[MIT](LICENSE). The license does not cover the vehicle pictures in `images/` and `mockups/`, which belong to their respective owners. This project is not affiliated with Rivian or TRMNL.
