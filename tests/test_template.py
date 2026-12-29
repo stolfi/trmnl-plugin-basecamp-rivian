@@ -106,3 +106,15 @@ def test_write_previews_creates_one_file_per_device(tmp_path):
 
 def test_footer_text_never_wraps():
     assert ".rv-foot span { white-space: nowrap; }" in render_markup(fixture("parked_stale"))
+
+
+@pytest.mark.parametrize(
+    ("name", "classes"),
+    [
+        ("Pisgah", "rv-name"),
+        ("Electric Mayhem", "rv-name rv-name--m"),
+        ("The Great Blue Ridge Wanderer", "rv-name rv-name--l"),
+    ],
+)
+def test_longer_names_get_smaller_text_instead_of_being_clipped(name, classes):
+    assert f'<div class="{classes}">{name}</div>' in render_markup({"v": 1, "name": name})
