@@ -81,6 +81,7 @@ def test_redact_removes_identifying_data():
     data = json.loads(json.dumps(RAW))
     data["vehicle"]["vin"] = "7PDREALVIN0123456"
     data["vehicle"]["id"] = "01-9876543210"
+    data["vehicle"]["vehicle"] |= {"vin": "7PDREALVIN0123456", "id": "01-9876543210"}  # Rivian repeats them here
     data["state"]["activeDriverName"] = {"timeStamp": "t", "value": "Real Name"}
     data["parallax"]["dynamics.vehicle.gnss"]["gnssLocation"].update(latitude=40.0, longitude=-83.0)
 
