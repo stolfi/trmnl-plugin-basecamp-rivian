@@ -19,6 +19,7 @@
   "cabin_f": 68,
   "precond": "off",
   "tires": {"psi": ["48", "48", "47", "48"], "ok": true},
+  "closures": {"doors": "Closed", "frunk": "Closed", "trunk": "Closed", "ok": true},
   "odometer": "18,204",
   "locked": true,
   "updated": "7:42 AM"

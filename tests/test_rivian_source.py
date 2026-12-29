@@ -237,3 +237,27 @@ def test_a_library_key_error_while_reading_an_error_response_is_a_source_error()
 
     with pytest.raises(SourceError, match="KeyError"):
         run(fetch_with(make_source(client)))
+
+
+def test_software_versions_are_read_without_the_urls():
+    client = FakeRivianClient()
+    client.ota = {"data": {"getVehicle": {
+        "currentOTAUpdateDetails": {"url": "https://x", "version": "2026.46.0", "locale": "en"},
+        "availableOTAUpdateDetails": {"url": "https://y", "version": "2026.50.0", "locale": "en"},
+    }}}  # fmt: skip
+
+    assert run(fetch_with(make_source(client, parallax_timeout=0.1))).ota == {
+        "current": "2026.46.0",
+        "available": "2026.50.0",
+    }
+
+
+def test_software_version_problems_never_break_the_fetch():
+    client = FakeRivianClient()
+    client.state = {"batteryLevel": {"timeStamp": "t", "value": 50}}
+    client.ota_error = TimeoutError()
+    raw = run(fetch_with(make_source(client, parallax_timeout=0.1)))
+    assert raw.ota == {} and raw.state["batteryLevel"]["value"] == 50
+
+    client.ota_error, client.ota = None, {"data": {"getVehicle": None}}
+    assert run(fetch_with(make_source(client, parallax_timeout=0.1))).ota == {}

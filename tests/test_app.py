@@ -324,3 +324,19 @@ def test_unexpected_error_listing_vehicles_is_an_outage_not_an_abort(tmp_path):
 
     assert p["stale"] is True and p["soc"] == 70
     assert len(h.http.posts) == 2
+
+
+def test_daily_miles_build_up_over_days_and_survive_restarts(tmp_path):
+    h = Harness(tmp_path)
+    h.cycle()  # Sep 30 is only partly seen
+    metres = 614_000
+    for day in (1, 2, 3):
+        h.clock = datetime(2026, 10, day, 4, 5, tzinfo=UTC)  # 12:05 AM
+        h.cycle()
+        metres += 16_093  # 10 mi
+        set_odometer(h, metres)
+        h.clock = datetime(2026, 10, day + 1, 3, 50, tzinfo=UTC)  # 11:50 PM
+        p = h.cycle()[VIN]
+
+    assert h.store.load_records()[VIN].daily_miles.keys() == {date(2026, 10, 1), date(2026, 10, 2)}
+    assert [d.get("mi") for d in p["week"]["days"]] == [None, None, None, None, 10, 10, 10]

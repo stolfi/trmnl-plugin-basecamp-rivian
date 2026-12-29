@@ -37,6 +37,8 @@ class FakeRivianClient:
         self.tokens = tokens
         self.user_info = {"data": {"currentUser": {"vehicles": []}}}
         self.state: dict[str, Any] = {}
+        self.ota: Any = {"data": {"getVehicle": {"currentOTAUpdateDetails": None, "availableOTAUpdateDetails": None}}}
+        self.ota_error: Exception | None = None
         self.rejected_fields: set[str] = set()
         self.queries: list[set[str]] = []
         self.parallax_messages: list[dict[str, Any]] = []
@@ -68,6 +70,11 @@ class FakeRivianClient:
         if properties & self.rejected_fields:
             raise validation_error()
         return FakeResponse({"data": {"vehicleState": {k: self.state.get(k) for k in properties}}})
+
+    async def get_vehicle_ota_update_details(self, vehicle_id: str) -> FakeResponse:
+        if self.ota_error:
+            raise self.ota_error
+        return FakeResponse(self.ota)
 
     async def subscribe_for_parallax_messages(self, vehicle_id, callback, rvms):
         if self.subscribe_returns_none:

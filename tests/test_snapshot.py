@@ -157,3 +157,21 @@ def test_both_observed_plug_values_read_as_plugged_in():
         raw = load_raw("r2_plugged_in")
         raw.parallax["charging.session.status"]["plugConnectionStatus"] = value
         assert build_snapshot(raw).plugged_in is expected
+
+
+def test_closures_ignore_unexpected_values():
+    raw = load_raw("r2_plugged_in")
+    raw.parallax["body.closures.states"] = {"doorFrontLeftClosed": "open", "closureFrunkClosed": "closed", "doorRearLeftClosed": 7}
+
+    assert build_snapshot(raw).closures == {"FL": True, "Frunk": False}
+
+
+def test_update_is_reported_only_when_newer_software_is_waiting():
+    raw = load_raw("r2_plugged_in")
+    for ota, expected in (
+        ({"current": "2026.46.0"}, None),
+        ({"current": "2026.46.0", "available": "2026.46.0"}, None),
+        ({"current": "2026.46.0", "available": "2026.50.0"}, "2026.50.0"),
+    ):
+        raw.ota = ota
+        assert build_snapshot(raw).update_version == expected

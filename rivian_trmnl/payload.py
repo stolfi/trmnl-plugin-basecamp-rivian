@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -12,6 +12,7 @@ from .config import VehicleConfig
 from .derive import (
     CHARGING,
     DRIVING,
+    WEEK,
     Mileage,
     display_state,
     format_clock,
@@ -27,6 +28,7 @@ from .snapshot import VehicleSnapshot
 SCHEMA_VERSION = 1
 MAX_PAYLOAD_BYTES = 2048  # self-imposed; TRMNL's limit is 5 KB
 IMAGES = {"R1T": "r1t.png", "R1S": "r1s.png", "R2": "r2.png", "R3": "r3.png"}
+DOORS = ("FL", "FR", "RL", "RR")
 TIRE_ORDER = ("fl", "fr", "rl", "rr")
 
 
@@ -41,6 +43,7 @@ class Context:
     fetched_at: datetime | None
     stale_after: timedelta
     mileage: Mileage | None = None
+    daily_miles: dict[date, float] = field(default_factory=dict)
     parked: Parked | None = None
     geo: Geo | None = None
     map_url: str | None = None
@@ -54,6 +57,7 @@ def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
         return _drop_empty(payload)
 
     state = display_state(snap)
+    efficiency = miles_per_kwh(snap)
     image = IMAGES.get((snap.model or "").upper())
     payload.update(
         state=state,
@@ -65,10 +69,11 @@ def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
         charge_limit=snap.charge_limit_pct,
         range_at_limit_mi=range_at(snap.range_mi, snap.soc_pct, snap.charge_limit_pct),
         range_at_100_mi=range_at(snap.range_mi, snap.soc_pct, 100),
+        energy_kwh=round(snap.soc_pct / 100 * snap.pack_kwh) if snap.soc_pct is not None and snap.pack_kwh else None,
+        mi_per_kwh=round(efficiency, 1) if efficiency else None,
     )
 
     if state == CHARGING:
-        efficiency = miles_per_kwh(snap)
         payload["charging"] = {
             "kw": round(snap.charge_power_kw, 1) if snap.charge_power_kw else None,
             "added_mi": round(snap.energy_added_kwh * efficiency) if snap.energy_added_kwh and efficiency else None,
@@ -86,6 +91,9 @@ def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
         if ctx.mileage.yesterday_mi is not None:
             payload["yesterday_mi"] = round(ctx.mileage.yesterday_mi)
 
+    payload["week"] = _week(ctx.daily_miles, payload.get("today_mi"), local_date(ctx.now, ctx.tz))
+    payload["update"] = snap.update_version
+
     payload["place"] = snap.place_name or (ctx.geo.place if ctx.geo else None)
     payload["city"] = ctx.geo.city if ctx.geo else None
     if ctx.parked and state != DRIVING:
@@ -102,6 +110,7 @@ def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
             "ok": not low,
         }
 
+    payload["closures"] = _closures(snap.closures)
     payload["odometer"] = format_miles(snap.odometer_mi) if snap.odometer_mi is not None else None
     payload["locked"] = snap.locked
     payload["unlocked"] = _unlocked_text(snap.unlocked)
@@ -109,6 +118,48 @@ def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
         payload["updated"] = format_clock(ctx.fetched_at, ctx.tz)
         payload["stale"] = (ctx.now - ctx.fetched_at > ctx.stale_after) or None
     return _drop_empty(payload)
+
+
+def _week(daily: dict[date, float], today_mi: int | None, today: date) -> dict[str, Any] | None:
+    """The last 7 days, oldest first, for a bar chart. A day with unknown miles has no "mi"."""
+    days = [today - timedelta(days=n) for n in range(WEEK - 1, -1, -1)]
+    miles = [round(daily[d]) if d in daily else None for d in days[:-1]] + [today_mi]
+    known = [m for m in miles if m is not None]
+    if not any(m is not None for m in miles[:-1]):
+        return None  # nothing but today: no chart yet
+    top = max(known) or 1
+    return {
+        "days": [
+            {"d": d.strftime("%a")[0]} | ({} if m is None else {"mi": m, "h": round(100 * m / top)})
+            for d, m in zip(days, miles, strict=True)
+        ],
+        "total": sum(known) if len(known) == WEEK else None,
+    }
+
+
+def _closures(is_open: dict[str, bool]) -> dict[str, Any] | None:
+    """Doors, frunk and trunk as display text. Each is left out when Rivian didn't report it."""
+    if not is_open:
+        return None
+    doors = [k for k in DOORS if k in is_open]
+    open_doors = [k for k in doors if is_open[k]]
+    trunk = [is_open[k] for k in ("Trunk", "Tailgate") if k in is_open]
+    open_names = [k for k, opened in is_open.items() if opened]
+    doors_text = None
+    if doors:
+        doors_text = (" ".join(open_doors) if len(open_doors) <= 2 else f"{len(open_doors)} open") or "Closed"
+    return {
+        "doors": doors_text,
+        "frunk": _open_text(is_open.get("Frunk")),
+        "trunk": _open_text(any(trunk) if trunk else None),
+        # Only claim everything is closed when Rivian reported all of it.
+        "ok": True if doors and "Frunk" in is_open and trunk and not open_names else None,
+        "open": ", ".join(open_names) if len(open_names) <= 4 else f"{len(open_names)} closures",
+    }
+
+
+def _open_text(is_open: bool | None) -> str | None:
+    return None if is_open is None else "Open" if is_open else "Closed"
 
 
 def _unlocked_text(names: list[str]) -> str:

@@ -16,10 +16,17 @@ REDACTED_COORDS = (35.5951, -82.5515)  # downtown Asheville, matches the test fi
 
 
 def redact(raw: RawVehicleData) -> dict[str, Any]:
-    """Copy of raw data safe to commit: no VIN, vehicle id, driver name, or real coordinates."""
+    """Copy of raw data safe to commit: no VIN, vehicle id, vehicle or driver name, or real coordinates."""
     data = copy.deepcopy(raw.to_dict())
-    data["vehicle"]["vin"] = REDACTED_VIN
-    data["vehicle"]["id"] = REDACTED
+    # Rivian repeats the VIN and ids in nested vehicle details, so keep only what is known to be safe.
+    info = raw.vehicle.get("vehicle")
+    info = info if isinstance(info, dict) else {}
+    data["vehicle"] = {
+        "id": REDACTED,
+        "vin": REDACTED_VIN,
+        "name": REDACTED,
+        "vehicle": {key: info.get(key) for key in ("model", "modelYear")},
+    }
     gnss = (data["parallax"].get("dynamics.vehicle.gnss") or {}).get("gnssLocation")
     if gnss:
         gnss["latitude"], gnss["longitude"] = REDACTED_COORDS
