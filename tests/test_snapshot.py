@@ -150,3 +150,10 @@ def test_wrong_container_types_are_ignored():
     assert snap.locked is None and snap.unlocked == []
     assert snap.tire_psi == {} and snap.online is None
     assert snap.soc_pct == 70
+
+
+def test_both_observed_plug_values_read_as_plugged_in():
+    for value, expected in ((1, True), (2, True), (0, False)):
+        raw = load_raw("r2_plugged_in")
+        raw.parallax["charging.session.status"]["plugConnectionStatus"] = value
+        assert build_snapshot(raw).plugged_in is expected

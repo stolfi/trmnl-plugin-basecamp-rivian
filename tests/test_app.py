@@ -78,13 +78,13 @@ def test_happy_path_pushes_payload_and_saves_state(tmp_path):
     p = payloads[VIN]
     assert p["state"] == "plugged_in"
     assert (p["place"], p["city"]) == ("Home", "Asheville, NC")
-    assert p["today_mi"] == 0
+    assert "today_mi" not in p  # first run: miles driven earlier today are unknown
     assert p["updated"] == "7:05 PM"
     assert p["map_url"].startswith("https://api.mapbox.com/styles/v1/mapbox/light-v11/static/")
     assert "stale" not in p and "auth_error" not in p
     record = h.store.load_records()[VIN]
     assert record.fetched_at == T0
-    assert record.mileage == Mileage(date(2026, 9, 30), 381.5)
+    assert record.mileage == Mileage(date(2026, 9, 30), 381.5, complete=False)
     assert record.geo.city == "Asheville, NC"
 
 
@@ -108,16 +108,77 @@ def test_no_mapbox_token_means_no_geocode_and_no_map(tmp_path):
     assert p["place"] == "Home"
 
 
+def set_odometer(h, metres):
+    h.source.raw_by_vin[VIN].parallax["dynamics.vehicle.odometer"]["vehicleMileage"] = metres
+
+
+def go_to_sleep(h):
+    """What Rivian really returns for a sleeping car: no place and no GPS."""
+    h.source.raw_by_vin[VIN].state["geoLocation"] = None
+    h.source.raw_by_vin[VIN].parallax.pop("dynamics.vehicle.gnss", None)
+
+
 def test_miles_today_rolls_over_at_local_midnight(tmp_path):
     h = Harness(tmp_path)
-    h.cycle()  # 7:05 PM Sep 30, odometer 381.5
+    h.cycle()  # Sep 30, first run: a partial day
+    h.clock = datetime(2026, 10, 1, 4, 5, tzinfo=UTC)  # 12:05 AM Oct 1, car not moved
+    first_full_day = h.cycle()[VIN]
+    assert first_full_day["today_mi"] == 0 and "yesterday_mi" not in first_full_day
 
-    h.source.raw_by_vin[VIN].parallax["dynamics.vehicle.odometer"]["vehicleMileage"] = 640_000  # 397.7 mi
-    h.clock = datetime(2026, 10, 1, 4, 30, tzinfo=UTC)  # 12:30 AM Oct 1
+    set_odometer(h, 640_000)  # 397.7 mi
+    h.clock = datetime(2026, 10, 2, 3, 50, tzinfo=UTC)  # 11:50 PM Oct 1
+    assert h.cycle()[VIN]["today_mi"] == 16
+
+    h.clock = datetime(2026, 10, 2, 4, 20, tzinfo=UTC)  # 12:20 AM Oct 2
+    p = h.cycle()[VIN]
+    assert (p["today_mi"], p["yesterday_mi"]) == (0, 16)
+
+
+def test_miles_today_is_unknown_after_an_outage_with_driving(tmp_path):
+    h = Harness(tmp_path)
+    h.cycle()
+    set_odometer(h, 640_000)
+    h.clock = datetime(2026, 10, 1, 19, 0, tzinfo=UTC)
+
     p = h.cycle()[VIN]
 
-    assert p["today_mi"] == 0
-    assert p["yesterday_mi"] == 16
+    assert "today_mi" not in p and "yesterday_mi" not in p
+
+
+def test_an_outage_past_midnight_does_not_show_the_old_day_as_today(tmp_path):
+    h = Harness(tmp_path)
+    h.cycle()
+    h.clock += timedelta(days=1)
+    h.cycle()  # Oct 1, a full day
+    h.source.vehicles_error = SourceError("down")
+    h.clock += timedelta(days=1)
+
+    assert "today_mi" not in h.cycle()[VIN]
+
+
+def test_a_sleeping_car_keeps_its_last_location(tmp_path):
+    h = Harness(tmp_path)
+    awake = h.cycle()[VIN]
+    go_to_sleep(h)
+
+    for _ in range(3):
+        h.clock += timedelta(minutes=30)
+        asleep = h.cycle()[VIN]
+
+    assert awake["place"] == asleep["place"] == "Home"
+    assert asleep["city"] == awake["city"] and asleep["map_url"] == awake["map_url"]
+
+
+def test_a_car_that_moved_without_reporting_where_shows_no_location(tmp_path):
+    h = Harness(tmp_path)
+    h.cycle()
+    go_to_sleep(h)
+    set_odometer(h, 640_000)
+    h.clock += timedelta(minutes=30)
+
+    p = h.cycle()[VIN]
+
+    assert not {"place", "city", "map_url", "parked"} & p.keys()
 
 
 def test_rivian_outage_repushes_cached_data_and_marks_it_stale_later(tmp_path):

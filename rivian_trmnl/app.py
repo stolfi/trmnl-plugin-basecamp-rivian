@@ -27,7 +27,7 @@ from .location import (
 )
 from .payload import Context, build_payload
 from .rivian_source import AuthError, RivianSource, SourceError
-from .snapshot import RawVehicleData, build_snapshot
+from .snapshot import RawVehicleData, VehicleSnapshot, build_snapshot
 from .store import Store, VehicleRecord
 from .trmnl import Post, PushResult, aiohttp_post, push
 
@@ -116,10 +116,21 @@ async def _fetch_all(cfg: Config, deps: Deps) -> tuple[dict[str, RawVehicleData]
 
 async def _update_record(record: VehicleRecord, raw: RawVehicleData, cfg: Config, deps: Deps, now: datetime) -> None:
     snap = build_snapshot(raw)
+    prev, prev_fetched_at = record.snapshot, record.fetched_at
+    prev_odometer = prev.odometer_mi if prev else None
+    comparable = snap.odometer_mi is not None and prev_odometer is not None
+    unmoved = comparable and snap.odometer_mi == prev_odometer
+    if unmoved:
+        _keep_location(snap, prev)
+    elif comparable and snap.lat is None:
+        record.parked = record.geo = None  # it moved and we don't know where to
     record.snapshot = snap
     record.fetched_at = now
     if snap.odometer_mi is not None:
-        record.mileage = roll_mileage(record.mileage, snap.odometer_mi, local_date(now, cfg.timezone))
+        recent = prev_fetched_at is not None and now - prev_fetched_at <= timedelta(minutes=cfg.stale_threshold_minutes)
+        record.mileage = roll_mileage(
+            record.mileage, snap.odometer_mi, local_date(now, cfg.timezone), unbroken=unmoved or recent
+        )
     if snap.lat is not None and snap.lng is not None:
         record.parked = track_parked(record.parked, snap.lat, snap.lng, now)
         if cfg.mapbox_token and needs_geocode(record.geo, snap.lat, snap.lng):
@@ -127,6 +138,14 @@ async def _update_record(record: VehicleRecord, raw: RawVehicleData, cfg: Config
                 record.geo = await reverse_geocode(snap.lat, snap.lng, cfg.mapbox_token, deps.fetch_json)
             except GeocodeError as ex:
                 log.warning("Reverse geocoding failed (%s); keeping the last known place", ex)
+
+
+def _keep_location(snap: VehicleSnapshot, prev: VehicleSnapshot) -> None:
+    """Rivian reports no location while the car sleeps. If it hasn't moved, the last known one still holds."""
+    if snap.lat is None or snap.lng is None:
+        if snap.place_name is None:
+            snap.place_name = prev.place_name
+        snap.lat, snap.lng = prev.lat, prev.lng
 
 
 def _payload_for(

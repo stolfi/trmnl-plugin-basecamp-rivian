@@ -45,7 +45,7 @@ D = date(2026, 10, 7)
 
 
 def test_first_reading_sets_the_baseline():
-    assert roll_mileage(None, 1000.0, D) == Mileage(D, 1000.0)
+    assert roll_mileage(None, 1000.0, D) == Mileage(D, 1000.0, complete=False)
 
 
 def test_same_day_keeps_the_baseline():
@@ -78,7 +78,7 @@ def test_odometer_going_backwards_rebases_without_negative_miles():
 
 def test_clock_going_backwards_starts_over():
     assert roll_mileage(Mileage(D, 1000.0, 5.0), 1001.0, D - timedelta(days=1)) == Mileage(
-        D - timedelta(days=1), 1001.0
+        D - timedelta(days=1), 1001.0, complete=False
     )
 
 
@@ -152,3 +152,19 @@ def test_format_duration(elapsed, expected):
 def test_format_miles_rounds_and_groups_thousands():
     assert format_miles(18204.4) == "18,204"
     assert format_miles(381.5) == "382"
+
+
+def test_a_gap_with_possible_driving_makes_both_days_unknown():
+    rolled = roll_mileage(Mileage(D, 1000.0), 1031.0, D + timedelta(days=1), unbroken=False)
+
+    assert rolled == Mileage(D + timedelta(days=1), 1031.0, None, complete=False)
+
+
+def test_a_partly_seen_day_gives_no_yesterday_total():
+    rolled = roll_mileage(Mileage(D, 1000.0, complete=False), 1031.0, D + timedelta(days=1))
+
+    assert rolled == Mileage(D + timedelta(days=1), 1031.0, None, complete=True)
+
+
+def test_mileage_saved_by_an_older_version_is_not_trusted_as_a_full_day():
+    assert Mileage.from_dict({"day": "2026-12-28", "baseline_mi": 1.0}).complete is False
