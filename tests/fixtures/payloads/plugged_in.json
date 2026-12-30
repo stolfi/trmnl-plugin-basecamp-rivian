@@ -3,7 +3,6 @@
   "state": "plugged_in",
   "name": "Test R2",
   "subtitle": "R2 · 2027",
-  "image_url": "https://example.com/images/r2.png",
   "soc": 70,
   "range_mi": 217,
   "charge_limit": 70,

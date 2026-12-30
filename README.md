@@ -10,30 +10,30 @@ A small service on your own machine reads Rivian's (unofficial) cloud API every 
 
 You need Docker, a TRMNL account, and (optionally) a free [Mapbox](https://account.mapbox.com) token for the address, city and map.
 
-1. **Host the fallback car photos.** The display uses Rivian's pictures of your own car, changing between parked, charging and driving. When Rivian has none, it shows a photo from `images/`. TRMNL's servers load the photo by URL, so `images/` must be reachable on the public internet. The simplest way is a public GitHub repository: use `https://raw.githubusercontent.com/<user>/<repo>/main/images` as `image_base_url`.
-
-2. **Configure.**
+1. **Configure.**
    ```bash
    cp config.example.yaml config.yaml
    ```
-   Set `timezone` and `image_base_url`. For Mapbox, create a **public** token limited to the Geocoding and Static Images scopes and put it in `mapbox_token` (or the `MAPBOX_TOKEN` environment variable).
+   Set `timezone`. For Mapbox, create a **public** token limited to the Geocoding and Static Images scopes and put it in `mapbox_token` (or the `MAPBOX_TOKEN` environment variable).
 
-3. **Log in to Rivian.** Consider creating a guest driver account in the Rivian app for this, instead of using your own login.
+2. **Log in to Rivian.** Consider creating a guest driver account in the Rivian app for this, instead of using your own login.
    ```bash
    docker compose run --rm rivian-trmnl login
    ```
    Enter your email, password and the one-time code. Your password is not saved; a session is stored in `data/tokens.json`. The command lists your vehicles and VINs.
 
-4. **Create one TRMNL plugin per vehicle.** In TRMNL: *Plugins → Private Plugin → New*, strategy **Webhook**. Open the **Markup Editor**, paste all of `trmnl/full.liquid` into the **Full** layout, and save. Copy the plugin's **webhook URL**.
+3. **Create one TRMNL plugin per vehicle.** In TRMNL: *Plugins → Private Plugin → New*, strategy **Webhook**. Open the **Markup Editor**, paste all of `trmnl/full.liquid` into the **Full** layout, and save. Copy the plugin's **webhook URL**.
 
-5. **Add vehicles to `config.yaml`:** each VIN with its webhook URL.
+4. **Add vehicles to `config.yaml`:** each VIN with its webhook URL.
 
-6. **Check, then start.**
+5. **Check, then start.**
    ```bash
    docker compose run --rm rivian-trmnl once --dry-run   # prints each payload and its size
    docker compose up -d
    ```
    Add the plugin to your device's playlist. The first screen appears after the next device refresh.
+
+The car pictures come from Rivian and show your own car, changing between parked, charging and driving.
 
 ## Commands
 
@@ -64,4 +64,4 @@ python3 -m venv .venv
 
 ## License
 
-[MIT](LICENSE). The license does not cover the vehicle pictures in `images/` and `mockups/`, which belong to their respective owners. This project is not affiliated with Rivian or TRMNL.
+[MIT](LICENSE). The license does not cover the vehicle pictures in `mockups/`, which belong to their respective owners. This project is not affiliated with Rivian or TRMNL.

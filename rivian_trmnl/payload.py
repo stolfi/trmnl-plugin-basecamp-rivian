@@ -29,7 +29,6 @@ from .usage import Usage
 
 SCHEMA_VERSION = 1
 MAX_PAYLOAD_BYTES = 2048  # self-imposed; TRMNL's limit is 5 KB
-IMAGES = {"R1T": "r1t.png", "R1S": "r1s.png", "R2": "r2.png", "R3": "r3.png"}
 # Display state -> Rivian picture, following the Rivian app. "Parked" is the default.
 VIEWS = {CHARGING: "side-charging", PLUGGED_IN: "side-charging", DRIVING: "in-use"}
 DOORS = ("FL", "FR", "RL", "RR")
@@ -41,7 +40,6 @@ class Context:
     """Everything besides the snapshot that the payload depends on."""
 
     vehicle: VehicleConfig
-    image_base_url: str
     tz: ZoneInfo
     now: datetime
     fetched_at: datetime | None
@@ -64,13 +62,14 @@ def build_payload(snap: VehicleSnapshot | None, ctx: Context) -> dict[str, Any]:
     state = display_state(snap)
     efficiency = miles_per_kwh(snap)
     measured = ctx.usage.mi_per_kwh() if ctx.usage else None
-    view = VIEWS.get(state, "three-quarter")
-    photo = IMAGES.get((snap.model or "").upper())
+    view = VIEWS.get(state)
+    if view not in snap.images:
+        view = "three-quarter"
     payload.update(
         state=state,
         name=snap.name,
         subtitle=" · ".join(str(part) for part in (snap.model, ctx.vehicle.trim, snap.year) if part),
-        image_url=snap.images.get(view) or (f"{ctx.image_base_url}/{photo}" if photo else None),
+        image_url=snap.images.get(view),
         image_view=view if view in snap.images else None,  # tells the template how to crop Rivian's picture
         soc=snap.soc_pct,
         range_mi=snap.range_mi,

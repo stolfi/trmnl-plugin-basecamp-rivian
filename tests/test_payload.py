@@ -25,7 +25,6 @@ def snapshot_from_fixture() -> VehicleSnapshot:
 def context(**overrides) -> Context:
     base = Context(
         vehicle=VehicleConfig("TESTVIN0000000001", "https://usetrmnl.com/api/custom_plugins/abc"),
-        image_base_url="https://example.com/images",
         tz=ZoneInfo("America/New_York"),
         now=NOW,
         fetched_at=NOW,
@@ -95,13 +94,12 @@ def test_unlocked_and_low_tire_are_reported():
     assert payload["tires"] == {"psi": ["35", "36", "36", "37"], "low": ["RL"], "ok": False}
 
 
-def test_trim_goes_between_model_and_year_and_unknown_model_has_no_image():
+def test_trim_goes_between_model_and_year():
     snap = replace(snapshot_from_fixture(), model="R9")
 
     payload = build_payload(snap, context(vehicle=VehicleConfig("V", "https://x", trim="QUAD-MOTOR")))
 
     assert payload["subtitle"] == "R9 · QUAD-MOTOR · 2027"
-    assert "image_url" not in payload
 
 
 def test_mapbox_place_is_used_when_rivian_has_no_saved_place():
@@ -134,7 +132,6 @@ def test_worst_case_payload_fits_the_size_budget():
     ctx = context(
         vehicle=VehicleConfig("V", "https://x", trim="QUAD-MOTOR PERFORMANCE"),
         daily_miles={date(2026, 9, 30) - timedelta(days=n): 1234.0 for n in range(1, 7)},
-        image_base_url="https://raw.githubusercontent.com/some-long-user-name/some-long-repository-name/main/images",
         geo=Geo(35.5951, -82.5515, "12345 Extremely Long Street Name Boulevard Northwest", "Winston-Salem, NC"),
         map_url="https://api.mapbox.com/styles/v1/mapbox/light-v11/static/pin-s+000000(-82.55150,35.59510)/"
         "-82.55150,35.59510,14,0/512x256@2x?access_token=pk." + "x" * 120 + "&attribution=false&logo=false",
@@ -232,9 +229,14 @@ def test_picture_follows_the_state(changes, view):
     assert (payload["image_view"], payload["image_url"]) == (view, f"https://r/{view}")
 
 
-def test_stock_photo_is_used_when_rivian_has_no_picture_for_the_state():
+def test_parked_picture_is_used_when_rivian_has_none_for_the_state():
+    payload = build_payload(replace(snapshot_from_fixture(), images={"three-quarter": "https://r/x"}), context())
+    assert (payload["image_view"], payload["image_url"]) == ("three-quarter", "https://r/x")
+
+
+def test_no_picture_when_rivian_has_none():
     payload = build_payload(replace(snapshot_from_fixture(), images={"in-use": "https://r/x"}), context())
-    assert payload["image_url"].endswith("/images/r2.png") and "image_view" not in payload
+    assert "image_url" not in payload and "image_view" not in payload
 
 
 def test_drive_stats():

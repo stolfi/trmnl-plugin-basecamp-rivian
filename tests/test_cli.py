@@ -17,7 +17,6 @@ RAW = json.loads((Path(__file__).parent / "fixtures" / "raw" / "r2_plugged_in.js
 
 CONFIG = """\
 timezone: America/New_York
-image_base_url: https://example.com/images
 vehicles:
   - vin: TESTVIN0000000001
     webhook_url: https://usetrmnl.com/api/custom_plugins/aaaa

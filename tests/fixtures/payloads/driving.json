@@ -3,7 +3,6 @@
   "state": "driving",
   "name": "Electric Mayhem",
   "subtitle": "R2 · 2027",
-  "image_url": "https://example.com/images/r2.png",
   "soc": 55,
   "range_mi": 171,
   "charge_limit": 80,

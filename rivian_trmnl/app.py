@@ -165,7 +165,6 @@ def _payload_for(
         map_url = static_map_url(snap.lat, snap.lng, cfg.mapbox_token)
     ctx = Context(
         vehicle=vehicle,
-        image_base_url=cfg.image_base_url,
         tz=cfg.timezone,
         now=now,
         fetched_at=record.fetched_at,

@@ -35,7 +35,6 @@ def raw(vin=VIN, **vehicle_overrides) -> RawVehicleData:
 def config(*vehicles: VehicleConfig, token="pk.test") -> Config:
     return Config(
         timezone=ZoneInfo("America/New_York"),
-        image_base_url="https://example.com/images",
         vehicles=vehicles or (VehicleConfig(VIN, URL),),
         mapbox_token=token,
     )
