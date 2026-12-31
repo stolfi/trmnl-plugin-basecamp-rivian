@@ -1,4 +1,4 @@
-"""Render trmnl/full.liquid locally, wrapped the way TRMNL wraps it, for side-by-side checks with mockups/."""
+"""Render trmnl/full.liquid locally, wrapped the way TRMNL wraps it."""
 
 from __future__ import annotations
 
