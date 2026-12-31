@@ -38,6 +38,7 @@ class FakeRivianClient:
         self.user_info = {"data": {"currentUser": {"vehicles": []}}}
         self.state: dict[str, Any] = {}
         self.ota: Any = {"data": {"getVehicle": {"currentOTAUpdateDetails": None, "availableOTAUpdateDetails": None}}}
+        self.images: list[dict[str, Any]] = []
         self.ota_error: Exception | None = None
         self.rejected_fields: set[str] = set()
         self.queries: list[set[str]] = []
@@ -75,6 +76,9 @@ class FakeRivianClient:
         if self.ota_error:
             raise self.ota_error
         return FakeResponse(self.ota)
+
+    async def get_vehicle_images(self, **options: str) -> FakeResponse:
+        return FakeResponse({"data": {"getVehicleMobileImages": self.images}})
 
     async def subscribe_for_parallax_messages(self, vehicle_id, callback, rvms):
         if self.subscribe_returns_none:

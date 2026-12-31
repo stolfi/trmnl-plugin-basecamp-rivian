@@ -54,6 +54,7 @@ PARALLAX_TOPICS = (
     "energy_edge_compute.graphs.charge_session_breakdown",
     "vehicle.power.state",
 )
+IMAGE_VIEWS = ("three-quarter", "side-charging", "in-use")
 TOKEN_KEYS = ("access_token", "refresh_token", "csrf_token", "app_session_token", "user_session_token")
 AUTH_ERRORS = (RivianUnauthenticated, RivianExpiredTokenError, RivianInvalidCredentials, RivianInvalidOTP)
 
@@ -150,7 +151,25 @@ class RivianSource:
         state = await self._vehicle_state(vehicle_id)
         parallax = await self._parallax_snapshot(vehicle_id)
         ota = await self._software_versions(vehicle_id)
-        return RawVehicleData(vehicle=vehicle, state=state, parallax=parallax, ota=ota)
+        images = await self._images(vehicle_id)
+        return RawVehicleData(vehicle=vehicle, state=state, parallax=parallax, ota=ota, images=images)
+
+    async def _images(self, vehicle_id: str) -> dict[str, str]:
+        """Rivian's pictures of this very car: view name -> public URL. Optional, like the software versions."""
+        try:
+            data = await self._call(
+                self._client.get_vehicle_images(extension="png", resolution="@2x", vehicle_version="3")
+            )
+            return {
+                image["placement"]: image["url"]
+                for image in data["data"]["getVehicleMobileImages"]
+                if (image["vehicleId"], image["design"], image["size"]) == (vehicle_id, "light", "large")
+                and image["placement"] in IMAGE_VIEWS
+                and image["url"].startswith("https://")
+            }
+        except (SourceError, KeyError, TypeError, AttributeError) as ex:
+            log.info("No vehicle pictures: %s", type(ex).__name__)
+            return {}
 
     async def _software_versions(self, vehicle_id: str) -> dict[str, str]:
         """Installed ("current") and waiting ("available") software versions. Optional: a failure only hides the note."""

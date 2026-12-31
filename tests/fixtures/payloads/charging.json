@@ -3,7 +3,6 @@
   "state": "charging",
   "name": "Blue Ridge",
   "subtitle": "R1T · QUAD-MOTOR · 2025",
-  "image_url": "https://example.com/images/r1t.png",
   "soc": 62,
   "range_mi": 194,
   "charge_limit": 80,

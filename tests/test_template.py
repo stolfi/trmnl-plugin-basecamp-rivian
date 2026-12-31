@@ -147,3 +147,15 @@ def test_week_chart_appears_once_with_or_without_a_map():
 def test_software_update_note():
     assert "Software update 2026.50.0 available" in render_markup({"v": 1, "update": "2026.50.0"})
     assert "Software update" not in render_markup({"v": 1})
+
+
+def test_drive_stats_sleep_state_and_rivian_pictures():
+    out = render_markup(
+        fixture("plugged_in")
+        | {"parked": "20 h", "idle_loss": "−1.2% in 14 h", "last_drive": {"mi": 8, "at": "Tue 11:05 PM"}}
+        | {"measured": True, "image_view": "side-charging"}
+    )
+    for text in ("Parked 20 h · −1.2% in 14 h", "Last drive 8 mi · Tue 11:05 PM", ">Asleep<", "30-day avg", "rv-view--side-charging"):
+        assert text in out
+    assert ">Awake<" in render_markup({"v": 1, "asleep": False})
+    assert "Asleep" not in render_markup({"v": 1}) and "Awake" not in render_markup({"v": 1})

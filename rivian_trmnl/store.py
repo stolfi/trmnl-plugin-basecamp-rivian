@@ -14,6 +14,7 @@ from typing import Any
 from .derive import Mileage
 from .location import Geo, Parked
 from .snapshot import VehicleSnapshot
+from .usage import Usage
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ class VehicleRecord:
     fetched_at: datetime | None = None  # last successful Rivian fetch
     mileage: Mileage | None = None
     daily_miles: dict[date, float] = field(default_factory=dict)  # finished days; unknown days are absent
+    usage: Usage | None = None
     parked: Parked | None = None
     geo: Geo | None = None
     auth_error_pushed: bool = False  # the "login needed" payload was already sent
@@ -34,6 +36,7 @@ class VehicleRecord:
             "fetched_at": self.fetched_at.isoformat() if self.fetched_at else None,
             "mileage": self.mileage.to_dict() if self.mileage else None,
             "daily_miles": {day.isoformat(): miles for day, miles in self.daily_miles.items()},
+            "usage": self.usage.to_dict() if self.usage else None,
             "parked": self.parked.to_dict() if self.parked else None,
             "geo": self.geo.to_dict() if self.geo else None,
             "auth_error_pushed": self.auth_error_pushed,
@@ -46,6 +49,7 @@ class VehicleRecord:
             fetched_at=datetime.fromisoformat(data["fetched_at"]) if data.get("fetched_at") else None,
             mileage=Mileage.from_dict(data["mileage"]) if data.get("mileage") else None,
             daily_miles={date.fromisoformat(day): miles for day, miles in (data.get("daily_miles") or {}).items()},
+            usage=Usage.from_dict(data["usage"]) if data.get("usage") else None,
             parked=Parked.from_dict(data["parked"]) if data.get("parked") else None,
             geo=Geo.from_dict(data["geo"]) if data.get("geo") else None,
             auth_error_pushed=bool(data.get("auth_error_pushed")),

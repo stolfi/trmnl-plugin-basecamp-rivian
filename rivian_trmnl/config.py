@@ -25,7 +25,6 @@ class VehicleConfig:
 @dataclass(frozen=True)
 class Config:
     timezone: ZoneInfo
-    image_base_url: str
     vehicles: tuple[VehicleConfig, ...]
     poll_interval_minutes: int = 30
     stale_threshold_minutes: int = 120
@@ -50,10 +49,6 @@ def load_config(path: Path, env: Mapping[str, str] = os.environ) -> Config:
     except (ZoneInfoNotFoundError, ValueError):
         raise ConfigError(f"timezone {tz_name!r} is not a valid IANA time zone") from None
 
-    image_base_url = str(raw.get("image_base_url") or "").rstrip("/")
-    if not image_base_url.startswith("https://"):
-        raise ConfigError("image_base_url must be an https:// URL that TRMNL can reach")
-
     vehicles = []
     for i, entry in enumerate(raw.get("vehicles") or []):
         if not isinstance(entry, dict) or not entry.get("vin") or not entry.get("webhook_url"):
@@ -73,7 +68,6 @@ def load_config(path: Path, env: Mapping[str, str] = os.environ) -> Config:
 
     return Config(
         timezone=timezone,
-        image_base_url=image_base_url,
         vehicles=tuple(vehicles),
         poll_interval_minutes=_positive_int(raw, "poll_interval_minutes", 30),
         stale_threshold_minutes=_positive_int(raw, "stale_threshold_minutes", 120),

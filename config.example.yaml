@@ -10,10 +10,6 @@ stale_threshold_minutes: 120
 # Leave empty to show Rivian's saved-place name only, with no city line and no map.
 mapbox_token:
 
-# Public https URL of the folder holding r1t.png, r1s.png, r2.png, r3.png.
-# TRMNL's servers fetch the images from here.
-image_base_url: https://raw.githubusercontent.com/<user>/<repo>/main/images
-
 # One entry per TRMNL private plugin (webhook strategy). Run `login` to list your VINs.
 vehicles:
   - vin: <VIN>

@@ -3,7 +3,6 @@
   "state": "parked",
   "name": "Pisgah",
   "subtitle": "R1S · 2024",
-  "image_url": "https://example.com/images/r1s.png",
   "soc": 47,
   "range_mi": 152,
   "charge_limit": 85,

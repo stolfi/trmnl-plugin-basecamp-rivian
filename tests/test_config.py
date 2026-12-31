@@ -7,7 +7,6 @@ from rivian_trmnl.config import ConfigError, VehicleConfig, load_config
 
 VALID = """\
 timezone: America/New_York
-image_base_url: https://example.com/images/
 mapbox_token: pk.file
 vehicles:
   - vin: " testvin0000000001 "
@@ -26,7 +25,6 @@ def test_loads_valid_config_with_defaults(tmp_path):
     cfg = load_config(write(tmp_path, VALID), env={})
 
     assert cfg.timezone == ZoneInfo("America/New_York")
-    assert cfg.image_base_url == "https://example.com/images"
     assert cfg.poll_interval_minutes == 30
     assert cfg.stale_threshold_minutes == 120
     assert cfg.mapbox_token == "pk.file"
@@ -64,7 +62,6 @@ def test_missing_file_explains_how_to_create_it(tmp_path):
     [
         ("America/New_York", "Mars/Olympus", "timezone"),
         ("timezone: America/New_York", "timezone:", "timezone is required"),
-        ("https://example.com/images/", "http://example.com/images", "image_base_url"),
         ("https://usetrmnl.com/api/custom_plugins/abc", "http://usetrmnl.com/x", "webhook_url"),
         ('vin: " testvin0000000001 "', "vin:", "needs vin"),
     ],

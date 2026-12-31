@@ -35,7 +35,6 @@ def raw(vin=VIN, **vehicle_overrides) -> RawVehicleData:
 def config(*vehicles: VehicleConfig, token="pk.test") -> Config:
     return Config(
         timezone=ZoneInfo("America/New_York"),
-        image_base_url="https://example.com/images",
         vehicles=vehicles or (VehicleConfig(VIN, URL),),
         mapbox_token=token,
     )
@@ -178,7 +177,8 @@ def test_a_car_that_moved_without_reporting_where_shows_no_location(tmp_path):
 
     p = h.cycle()[VIN]
 
-    assert not {"place", "city", "map_url", "parked"} & p.keys()
+    assert not {"place", "city", "map_url"} & p.keys()
+    assert p["last_drive"]["mi"] == 16
 
 
 def test_rivian_outage_repushes_cached_data_and_marks_it_stale_later(tmp_path):
