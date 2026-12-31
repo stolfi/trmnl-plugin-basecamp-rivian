@@ -36,4 +36,4 @@ Without `--dry-run`, `once` and `run` push to the real display.
 
 ## Design docs
 
-`docs/superpowers/` holds the original spec and plan. They are historical and partly out of date (for example, they describe the removed `images/` folder and `image_base_url`). Trust the code where they differ.
+`docs/superpowers/` holds the original spec and plan. They are historical and partly out of date (for example, they describe the removed `images/` and `mockups/` folders and `image_base_url`). Trust the code where they differ.
