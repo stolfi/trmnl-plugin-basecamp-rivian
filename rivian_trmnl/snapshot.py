@@ -15,6 +15,14 @@ BAR_TO_PSI = 14.5038
 # asleep). Rivian does not document the enum, and the unplugged value has not been observed yet.
 PLUG_CONNECTED = {1, 2}
 
+# vehicleState.chargerStatus values, as reported by other owners; not yet observed on an R2. They name the cable
+# state outright, so they win over the undocumented plugConnectionStatus numbers.
+CHARGER_STATUS_PLUGGED = {
+    "chrgr_sts_not_connected": False,
+    "chrgr_sts_connected_charging": True,
+    "chrgr_sts_connected_no_chrg": True,
+}
+
 # geoLocation values that mean "not at a saved place". Provisional.
 NO_PLACE_VALUES = {"", "UNKNOWN", "NONE", "NULL"}
 
@@ -160,7 +168,10 @@ def build_snapshot(raw: RawVehicleData) -> VehicleSnapshot:
         odometer_mi=round(odometer_m / METRES_PER_MILE, 1) if odometer_m is not None else None,
         odometer_at=_time(_d(st.get("vehicleMileage")).get("timeStamp")),
         charger_state=_str(_value(st, "chargerState")),
-        plugged_in=(plug in PLUG_CONNECTED) if plug is not None else None,
+        plugged_in=_first(
+            CHARGER_STATUS_PLUGGED.get(_str(_value(st, "chargerStatus"))),
+            (plug in PLUG_CONNECTED) if plug is not None else None,
+        ),
         charging_display_status=_int(charging.get("displayStatus")),
         charge_power_kw=_num(breakdown.get("power")),
         energy_added_kwh=_num(breakdown.get("totalChargedEnergy")),

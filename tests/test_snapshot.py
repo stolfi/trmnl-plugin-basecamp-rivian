@@ -159,6 +159,23 @@ def test_both_observed_plug_values_read_as_plugged_in():
         assert build_snapshot(raw).plugged_in is expected
 
 
+@pytest.mark.parametrize(
+    ("status", "plug", "expected"),
+    [
+        ("chrgr_sts_not_connected", 1, False),
+        ("chrgr_sts_connected_charging", 0, True),
+        ("chrgr_sts_connected_no_chrg", None, True),
+        ("something_new", 1, True),
+        (None, None, None),
+    ],
+)
+def test_charger_status_wins_over_the_plug_number(status, plug, expected):
+    raw = load_raw("r2_plugged_in")
+    raw.state["chargerStatus"] = {"value": status}
+    raw.parallax["charging.session.status"] = {"plugConnectionStatus": plug}
+    assert build_snapshot(raw).plugged_in is expected
+
+
 def test_closures_ignore_unexpected_values():
     raw = load_raw("r2_plugged_in")
     raw.parallax["body.closures.states"] = {"doorFrontLeftClosed": "open", "closureFrunkClosed": "closed", "doorRearLeftClosed": 7}

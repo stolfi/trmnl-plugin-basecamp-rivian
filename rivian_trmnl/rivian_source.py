@@ -32,6 +32,7 @@ STATE_FIELDS = frozenset(
         "batteryLevel",
         "batteryLimit",
         "chargerState",
+        "chargerStatus",
         "cloudConnection",
         "distanceToEmpty",
         "gearStatus",

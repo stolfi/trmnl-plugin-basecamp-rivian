@@ -19,11 +19,11 @@ PARKED = "parked"
 DRIVING_GEARS = {"drive", "reverse", "d", "r"}
 DRIVING_POWER_STATES = {"drive", "go"}
 CHARGING_CHARGER_STATES = {"charging_active"}
+# Not "charging_ready": owners see it with no cable attached too, so it says nothing about the plug.
 PLUGGED_CHARGER_STATES = {
     "charging_active",
     "charging_complete",
     "charging_connecting",
-    "charging_ready",
     "charging_user_stopped",
 }
 
@@ -31,7 +31,10 @@ PLUGGED_CHARGER_STATES = {
 def display_state(snap: VehicleSnapshot) -> str:
     if (snap.gear or "").lower() in DRIVING_GEARS or (snap.power_state or "").lower() in DRIVING_POWER_STATES:
         return DRIVING
-    if snap.charger_state in CHARGING_CHARGER_STATES or (snap.charge_power_kw or 0) > 0:
+    if snap.plugged_in is False:  # charger state and power can be left over from the last session
+        return PARKED
+    # Power alone counts only when there is no charger state to contradict it.
+    if snap.charger_state in CHARGING_CHARGER_STATES or (snap.charger_state is None and (snap.charge_power_kw or 0) > 0):
         return CHARGING
     if snap.plugged_in is True or (snap.plugged_in is None and snap.charger_state in PLUGGED_CHARGER_STATES):
         return PLUGGED_IN
