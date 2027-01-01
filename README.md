@@ -2,9 +2,9 @@
 
 Shows your Rivian's status on a [TRMNL](https://usetrmnl.com) e-ink display. Works with R1T, R1S, R2 and R3, on TRMNL OG and TRMNL X.
 
-![The plugin on TRMNL X, showing a charging truck](samples/trmnl-x.png)
+![The plugin on TRMNL X, showing a charging R2](samples/trmnl-x.png)
 
-*TRMNL X with sample data and a stand-in drawing. Yours shows Rivian's picture of your own car.*
+*TRMNL X with sample data and Rivian's picture of an R2. Yours shows your own car.*
 
 - **Battery:** charge, charge limit, range, energy left, efficiency, charging progress, and charge lost while parked
 - **Driving:** miles today and yesterday, the last drive, the odometer, and a 7-day chart (TRMNL X only)
@@ -89,4 +89,4 @@ python3 -m venv .venv
 
 ## License
 
-[MIT](LICENSE). This project is not affiliated with Rivian or TRMNL.
+[MIT](LICENSE). The license does not cover the vehicle picture in `samples/`, which belongs to Rivian. This project is not affiliated with Rivian or TRMNL.
