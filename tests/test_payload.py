@@ -60,7 +60,13 @@ def test_stale_only_after_the_threshold():
 
 
 def test_charging_block_only_while_charging():
-    snap = replace(snapshot_from_fixture(), charge_power_kw=11.46, energy_added_kwh=12.0, time_to_full_min=95)
+    snap = replace(
+        snapshot_from_fixture(),
+        charger_state="charging_active",
+        charge_power_kw=11.46,
+        energy_added_kwh=12.0,
+        time_to_full_min=95,
+    )
 
     payload = build_payload(snap, context())
 
